@@ -568,13 +568,15 @@ private fun DetailScreenFull(
                                     }
                                 }
                             }
-                            if (!trailerVisible) Row(horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
+                            // DubTvP (T-041): the action row stays visible while the trailer plays —
+                            // upstream hid it, which made buttons like Web-Quellen unreachable.
+                            Row(horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
                                 val inList = Library.isWatch(item.id)
                                 HeroButton(if (inList) "In Meiner Liste" else "Meine Liste", if (inList) AIcon.Check else AIcon.Plus, false, Modifier, bh) { Library.toggleWatch(ctx, item.id) }
                                 // Round 14: movies and series as favorites (appear under "Favorites")
                                 val fav = Library.isFav(item.id)
                                 HeroButton(if (fav) "Favorit" else "Zu Favoriten", if (fav) AIcon.HeartFilled else AIcon.Heart, false, Modifier, bh) { Library.toggleFav(ctx, item.id) }
-                                if (trailerOk) HeroButton(if (trailerPaused) "Trailer weiter" else "Trailer stoppen", if (trailerPaused) AIcon.Play else AIcon.Close, false, Modifier, bh) { trailerPaused = !trailerPaused }
+                                if (trailerOk && !trailerVisible) HeroButton(if (trailerPaused) "Trailer weiter" else "Trailer stoppen", if (trailerPaused) AIcon.Play else AIcon.Close, false, Modifier, bh) { trailerPaused = !trailerPaused }
                                 HeroButton("Trailer", AIcon.Play, false, Modifier, bh) {
                                     // T-032: with the automatic trailer on, YouTube opens at once; otherwise the user chooses (T-080)
                                     if (General.trailerPreview) openTrailer(ctx, meta?.trailerKey, item.title) else trailerMenu = true
