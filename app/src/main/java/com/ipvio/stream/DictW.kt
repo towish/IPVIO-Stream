@@ -190,6 +190,54 @@ Erstelle ein Backup, installiere die App neu und stelle das Backup wieder her.¦
 Hello, I'm Claude. If you enjoy using this project and want to help this wannabe developer keep building things (and occasionally understand what he's doing), feel free to support the project.¦Cześć, jestem Claude. Jeśli podoba ci się ten projekt i chcesz pomóc temu początkującemu programiście dalej tworzyć (i czasem rozumieć, co robi), rozważ wsparcie projektu.
 IPVIO Stream is free, ad-free and open source (GPL-3.0). Donations are voluntary and do not unlock any features.¦IPVIO Stream jest darmowy, bez reklam i open source (GPL-3.0). Darowizny są dobrowolne i nie odblokowują żadnych funkcji.
 There are no live channels. If there should be some, check Settings > Playlists: the content mode of this playlist may be set to movies & series only.¦Brak kanałów na żywo. Jeśli powinny być, sprawdź Ustawienia > Playlisty: tryb treści tej playlisty może być ustawiony tylko na filmy i seriale.
+3 Sterne¦3 gwiazdki
+Auf dem Eis¦Na lodzie
+Auf {0} ansehen¦Oglądaj na {0}
+Bearbeiten¦Edytuj
+Berechtigung fehlt noch. Bitte „Einstellung öffnen“ wählen und DubTvP erlauben.¦Brakuje uprawnienia. Wybierz „Otwórz ustawienie” i zezwól na DubTvP.
+Boxscore¦Box score
+DubTvP Diagnose¦Diagnostyka DubTvP
+DubTvP ist ein Player und liefert selbst keine Inhalte. Nutze nur Quellen, für die du eine Berechtigung hast.¦DubTvP jest odtwarzaczem i sam nie dostarcza treści. Korzystaj tylko ze źródeł, do których masz uprawnienia.
+DubTvP ist freie Software unter der GNU General Public License v3 (GPL-3.0). Verwendete Bibliotheken: AndroidX/Jetpack Compose, Media3 (Apache 2.0), OkHttp, Coil (Apache 2.0), Jellyfin FFmpeg-Decoder (GPL-3.0), Schriften Outfit und Inter (SIL Open Font License).¦DubTvP to wolne oprogramowanie na licencji GNU General Public License v3 (GPL-3.0). Użyte biblioteki: AndroidX/Jetpack Compose, Media3 (Apache 2.0), OkHttp, Coil (Apache 2.0), dekoder Jellyfin FFmpeg (GPL-3.0), czcionki Outfit i Inter (SIL Open Font License).
+DubTvP ist nur ein Abspielgerät. Die App liefert selbst keine Sender, Filme, Serien und keine Playlist. Den Link oder die Zugangsdaten bekommst du von deinem IPTV-Anbieter oder aus deiner eigenen Quelle. Wir können dir keinen Link nennen.¦DubTvP to tylko odtwarzacz. Aplikacja nie dostarcza kanałów, filmów, seriali ani playlist. Link lub dane logowania otrzymasz od swojego dostawcy IPTV lub z własnego źródła. Nie możemy podać ci linku.
+DubTvP startet automatisch, sobald der Fernseher oder die Box hochgefahren ist.¦DubTvP uruchamia się automatycznie, gdy tylko telewizor lub dekoder się włączy.
+DubTvP · Version¦DubTvP · Wersja
+Ein¦Wł.
+Eine Sammlung fasst Sender nach Stichwörtern zusammen – zum Beispiel alle Québec-Sender, egal in welcher Kategorie des Anbieters sie stehen. Ein Stichwort trifft, wenn ein Wort im Namen damit beginnt.¦Kolekcja grupuje kanały według słów kluczowych – na przykład wszystkie kanały z Québecu, niezależnie od kategorii dostawcy. Słowo kluczowe pasuje, gdy słowo w nazwie zaczyna się od niego.
+Für Neuheiten: TMDB-Schlüssel in den Einstellungen eintragen¦Dla nowości: wpisz klucz TMDB w ustawieniach
+Gerade läuft¦Teraz leci
+Heute Abend¦Dziś wieczorem
+Highlights¦Najważniejsze momenty
+Im Boomer Mode öffnet sich DubTvP von selbst, sobald der Fernseher oder die Box eingeschaltet wird. Manche Geräte (z. B. einzelne Fire-TV-Modelle) blockieren das trotzdem.¦W trybie Boomer DubTvP otwiera się samo po włączeniu telewizora lub dekodera. Niektóre urządzenia (np. wybrane modele Fire TV) mimo to to blokują.
+Keine Sammlungen¦Brak kolekcji
+Marineblau¦Granatowy
+Nativ abspielen¦Odtwórz natywnie
+Neu auf {0}¦Nowości na {0}
+Neu im Streaming¦Nowości w streamingu
+Neue Filme und Serien auf Netflix, Prime Video, Crave und Disney+¦Nowe filmy i seriale na Netflix, Prime Video, Crave i Disney+
+Neue Sammlung¦Nowa kolekcja
+Nur Sender mit Programm¦Tylko kanały z programem
+Pfeile: Cursor · OK: Klick¦Strzałki: kursor · OK: kliknięcie
+Quelle wählen¦Wybierz źródło
+Sammlungen¦Kolekcje
+Schon ein anderes Gerät mit DubTvP? Spiele die Sicherung ein: Playlists, Zugangsdaten, Verlauf, Favoriten und Einstellungen sind danach sofort da.¦Masz już inne urządzenie z DubTvP? Przywróć kopię zapasową: playlisty, dane logowania, historia, ulubione i ustawienia będą od razu dostępne.
+Schusskarte¦Mapa strzałów
+Siegwahrscheinlichkeit¦Prawdopodobieństwo wygranej
+So schaltest du DubTvP frei – ohne etwas am Fernseher zu tippen:¦Tak odblokujesz DubTvP – bez wpisywania czegokolwiek na telewizorze:
+Spielabschnitte¦Części meczu
+Spieler des Spiels¦Zawodnik meczu
+Sport live¦Sport na żywo
+Stichwörter im Sendernamen¦Słowa kluczowe w nazwie kanału
+Stichwörter in der Kategorie¦Słowa kluczowe w kategorii
+Stichwörter, getrennt durch Kommas¦Słowa kluczowe, oddzielone przecinkami
+TMDB · Filme¦TMDB · Filmy
+TMDB · Serien¦TMDB · Seriale
+Topscorer¦Najlepsi strzelcy
+Torhüterduell¦Pojedynek bramkarzy
+Unterstütze DubTvP¦Wesprzyj DubTvP
+Verwalten¦Zarządzaj
+Web-Quellen¦Źródła internetowe
+Über DubTvP¦O DubTvP
 """
 
 // Brazilian Portuguese column for the rows above

@@ -130,14 +130,15 @@ object GuideCollectionLogic {
      * "Super Écran" in a cinema category, French groups without "quebec" in the name).
      */
     fun migrateDefaults(list: List<CollectionDef>): List<CollectionDef> {
-        var out = list
-        val qc = out.firstOrNull { it.id == 1 }
-        if (qc != null && qc.nameKeywords == OLD_QC_NAME_KEYWORDS && qc.groupKeywords == OLD_QC_GROUP_KEYWORDS) {
+        // Only the lone stored default list is upgraded; anything the user already
+        // extended or trimmed stays exactly as it is.
+        if (list.size != 1 || list[0].id != 1) return list
+        val qc = list[0]
+        val refreshed = if (qc.nameKeywords == OLD_QC_NAME_KEYWORDS && qc.groupKeywords == OLD_QC_GROUP_KEYWORDS) {
             val fresh = defaultCollections().first { it.id == 1 }
-            out = out.map { if (it.id == 1) it.copy(nameKeywords = fresh.nameKeywords, groupKeywords = fresh.groupKeywords) else it }
-        }
-        if (out.none { it.id == 1 } || out.any { it.id >= 2 }) return out
-        return out + defaultCollections().drop(1)
+            qc.copy(nameKeywords = fresh.nameKeywords, groupKeywords = fresh.groupKeywords)
+        } else qc
+        return listOf(refreshed) + defaultCollections().drop(1)
     }
 
     /**
