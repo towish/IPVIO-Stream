@@ -2,9 +2,12 @@ name: Build APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, dev ]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -12,25 +15,38 @@ jobs:
     env:
       TMDB_KEY: ${{ secrets.TMDB_API_KEY }}
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-java@v4
-      with:
-        distribution: temurin
-        java-version: '21'
-    - uses: gradle/actions/setup-gradle@v4
-    - name: Install fixed debug keystore
-      run: |
-        mkdir -p ~/.android
-        cp ci/debug.keystore ~/.android/debug.keystore
-    - name: Make Gradle wrapper executable
-      run: chmod +x gradlew
-    - name: Unit tests
-      run: ./gradlew --no-daemon testDebugUnitTest
-    - name: Build debug APK
-      run: ./gradlew --no-daemon assembleDebug
-      env:
-        TMDB_KEY: ${{ secrets.TMDB_API_KEY }}
-    - uses: actions/upload-artifact@v4
-      with:
-        name: ipvio-stream-debug
-        path: app/build/outputs/apk/debug/*.apk
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Install fixed debug keystore
+        run: |
+          mkdir -p ~/.android
+          cp ci/debug.keystore ~/.android/debug.keystore
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Build debug APK
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+        run: ./gradlew --no-daemon assembleDebug -PbuildCode=$(expr 1000 + ${{ github.run_number }})
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ipvio-stream-debug
+          path: app/build/outputs/apk/debug/*.apk
+      - name: Publish update for the in-app updater (T-112)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          cp "$APK" app-debug.apk
+          SHA=$(sha256sum app-debug.apk | cut -d' ' -f1)
+          CODE=$(expr 1000 + ${{ github.run_number }})
+          NAME=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          printf '{"versionCode": %s, "versionName": "%s", "apk": "app-debug.apk", "sha256": "%s", "notes": "DubTvP build %s"}\n' "$CODE" "$NAME" "$SHA" "$CODE" > update.json
+          cat update.json
+          gh release view dubtvp-latest >/dev/null 2>&1 || gh release create dubtvp-latest --title "DubTvP - dernier build" --notes "Build automatique. Dans l'app : Reglages > A propos > Rechercher une mise a jour."
+          gh release upload dubtvp-latest app-debug.apk update.json --clobber
