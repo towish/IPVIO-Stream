@@ -303,7 +303,7 @@ fun Guide(
                     addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
                     addRoundRect(hole)
                 }
-                drawPath(path, Bg.copy(alpha = 0.97f))
+                drawPath(path, Bg.copy(alpha = 0.90f))
             }
             .padding(start = 24.dp, top = 14.dp, bottom = 10.dp, end = 24.dp)
     ) {
@@ -374,8 +374,9 @@ fun Guide(
         }
         Row(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
             // Categories
+            // T-117 (maintainer's G2 design): the categories are an icon rail in a glass pill, as in the quick guide
             LazyColumn(
-                Modifier.width(206.dp).fillMaxHeight().clip(RoundedCornerShape(DS.RadiusL)).background(Color(0x0FFFFFFF)).liveHoldThrottle()
+                Modifier.width(84.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(Color(0x9E0B0E17)).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(28.dp)).liveHoldThrottle()
                     // Right = into the grid of the focused category, also when its preview has not started yet
                     .onPreviewKeyEvent { ev ->
                         val h = catHover
@@ -387,11 +388,11 @@ fun Guide(
                         } else false
                     },
                 state = catLs,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 itemsIndexed(cats) { ci, c ->
-                    GuideCatRow(c, ci == catIdx, if (ci == catIdx) Modifier.focusRequester(catReq) else Modifier,
+                    GuideRailCat(c, ci == catIdx, if (ci == catIdx) Modifier.focusRequester(catReq) else Modifier,
                         onFocus = { inCats = true; inBlock = false; catHover = ci; catScope.launch { holdJump(catLs, ci) } }, onLeft = onClose) {
                         // OK: this category at once, then into the grid (its rows need a frame or two before they take the focus)
                         catHover = -1
@@ -401,7 +402,7 @@ fun Guide(
                 }
             }
             Spacer(Modifier.width(12.dp))
-            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(DS.RadiusL)).background(Color(0x0AFFFFFF)).padding(horizontal = 8.dp, vertical = 6.dp)) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp, vertical = 6.dp)) {
                 val vm = ((maxWidth - GUIDE_CELL_W).value / dpm).toInt().coerceAtLeast(40)
                 val headerW = (maxWidth - GUIDE_CELL_W).value
                 SideEffect { if (viewMin != vm) viewMin = vm }
@@ -465,7 +466,7 @@ fun Guide(
                                 drawContent()
                                 val x = GUIDE_CELL_W.toPx() + ((nowState.longValue - winStart) / 60f * dpm).dp.toPx()
                                 if (x >= GUIDE_CELL_W.toPx() && x <= size.width) {
-                                    drawRect(Accent2.copy(alpha = 0.9f), topLeft = Offset(x - 1.dp.toPx(), 0f), size = Size(2.dp.toPx(), size.height))
+                                    drawRect(Accent1.copy(alpha = 0.9f), topLeft = Offset(x - 1.dp.toPx(), 0f), size = Size(2.dp.toPx(), size.height))
                                 }
                             }
                     ) {
@@ -593,6 +594,38 @@ private fun GuideCatRow(c: GuideCat, selected: Boolean, modifier: Modifier, onFo
     }
 }
 
+/**
+ * T-117: one circle of the category rail (G2 design): the category's icon, or its first two letters for
+ * provider groups (often a country code: CA, US, UK). White when focused, red when it is the shown category.
+ * Same focus / hover / Left behaviour as the rows it replaces.
+ */
+@Composable
+private fun GuideRailCat(c: GuideCat, selected: Boolean, modifier: Modifier, onFocus: () -> Unit, onLeft: () -> Unit, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    val bg = when {
+        f -> Color.White
+        selected -> Accent1
+        else -> Color(0x14FFFFFF)
+    }
+    val tint = when {
+        f -> Color(0xFF0B0F19)
+        selected -> Color.White
+        else -> Muted
+    }
+    Box(
+        modifier.fillMaxWidth().padding(vertical = 2.dp)
+            .onFocusChanged { f = it.isFocused; if (it.isFocused) onFocus() }
+            .onPreviewKeyEvent { ev -> if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) { onLeft(); true } else false }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
+            if (c.icon != null) AppIcon(c.icon, if (!f && !selected && c.icon == AIcon.Star) DS.Gold else tint, size = 22.dp)
+            else Text(raw = true, text = c.name.filter { it.isLetterOrDigit() }.take(2).uppercase(), color = tint, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
 @Composable
 private fun GuideHint(key: String?, text: String, vararg keys: AIcon) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -712,9 +745,9 @@ private fun CollectionForm(def: CollectionDef, onSave: (CollectionDef) -> Unit, 
  */
 @Composable
 private fun GuideDetailPanel(e: EpgEntry?, ch: Item?, nowSec: Long, modifier: Modifier) {
-    val shape = RoundedCornerShape(DS.RadiusL)
+    // T-117: bare detail, no card — the G2 design floats its texts over the picture veil
     Row(
-        modifier.clip(shape).background(Color(0x0FFFFFFF)).border(1.dp, Color(0x14FFFFFF), shape).padding(horizontal = 18.dp, vertical = 12.dp),
+        modifier.padding(horizontal = 6.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -835,8 +868,9 @@ private fun GuideRow(
         val shape = RoundedCornerShape(DS.RadiusS)
         Row(
             Modifier.focusRequester(cellReq).width(GUIDE_CELL_W).fillMaxHeight().padding(end = 8.dp).clip(shape)
-                .background(if (f) Color(0x2EFFFFFF) else if (current) Accent1.copy(alpha = .14f) else Color(0x12FFFFFF))
-                .border(if (f) DS.Border else 1.dp, if (f) Accent1 else if (current) Accent1.copy(alpha = .45f) else Color(0x0FFFFFFF), shape)
+                // T-117: the focused channel cell is a white pill, as everywhere in the new design language
+                .background(if (f) Color.White else if (current) Accent1.copy(alpha = .14f) else Color(0x12FFFFFF))
+                .border(1.dp, if (f) Color.White else if (current) Accent1.copy(alpha = .45f) else Color(0x0FFFFFFF), shape)
                 .onFocusChanged {
                     f = it.isFocused
                     if (it.isFocused) {
@@ -852,10 +886,10 @@ private fun GuideRow(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // T-028: channel number (same as Live TV), logo or monogram, name without the provider prefix ("CA: ")
-            Text(raw = true, text = if (num > 0) "$num" else "", color = if (current) Accent1 else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, style = TNUM, maxLines = 1, modifier = Modifier.width(38.dp))
+            Text(raw = true, text = if (num > 0) "$num" else "", color = if (f || current) Accent1 else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, style = TNUM, maxLines = 1, modifier = Modifier.width(38.dp))
             ChannelLogoBadge(ch.logo, ch.title, 38.dp)
             Text(
-                raw = true, text = shortTitle, color = Tok.TextHi, fontSize = 14.sp,
+                raw = true, text = shortTitle, color = if (f) Color(0xFF10131C) else Tok.TextHi, fontSize = 14.sp,
                 fontWeight = if (current || f) FontWeight.ExtraBold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp
             )
         }
@@ -882,14 +916,14 @@ private fun GuideRow(
                     val dw = if (bf) maxOf(w, 200f) else w
                     val req = blockReqs.getOrPut(e.start) { FocusRequester() }
                     val blockShape = RoundedCornerShape(GuideGridLogic.blockRadius(dw, DS.RadiusXs.value).dp)
-                    val barColor = if (bf) Color.White else Accent1
+                    val barColor = Accent1
                     Box(
                         Modifier.offset(x = x.dp).zIndex(if (bf) 2f else 0f).width(dw.dp).fillMaxHeight().clip(blockShape)
                             .then(
                                 // All fields opaque (round 14): the selected show becomes wider and lies over its neighbors –
-                                // semi-transparent, the texts of short shows would overlap
-                                // T-028: a calmer focus (before 62 % accent under white text, hard to read with light accents)
-                                if (bf) Modifier.background(Brush.horizontalGradient(listOf(lerp(BlockBase, Accent1, .34f), lerp(BlockBase, Accent1, .20f))))
+                                // semi-transparent, the texts of short shows would overlap.
+                                // T-117: the focused field is a white pill (Apple focus, as in the quick guide and the OK dock)
+                                if (bf) Modifier.background(Color.White)
                                 else if (isNow) Modifier.background(lerp(BlockBase, Accent1, .14f))
                                 else Modifier.background(if (past && !inArchive) BlockPast else BlockBase)
                             )
@@ -900,7 +934,7 @@ private fun GuideRow(
                                 val h = 3.dp.toPx()
                                 drawRect(barColor, topLeft = Offset(0f, size.height - h), size = Size(size.width * fr, h))
                             } else Modifier)
-                            .then(if (dw >= 12f || bf) Modifier.border(if (bf) 2.dp else 1.dp, if (bf) Accent1 else if (isNow) lerp(BlockBase, Accent1, .40f) else BlockLine, blockShape) else Modifier)
+                            .then(if (dw >= 12f || bf) Modifier.border(if (bf) 2.dp else 1.dp, if (bf) Color.White else if (isNow) lerp(BlockBase, Accent1, .40f) else BlockLine, blockShape) else Modifier)
                             .focusRequester(req)
                             .onPreviewKeyEvent { ev ->
                                 // Seek keys: one day back/forward (quickly to older shows in the archive)
@@ -953,16 +987,16 @@ private fun GuideRow(
                             .padding(horizontal = if (dw >= 24f) 8.dp else 0.dp, vertical = 4.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        if (reminded) AppIcon(AIcon.Bell, if (bf) Color.White else Accent2, Modifier.align(Alignment.TopEnd), 13.dp)
-                        if (inArchive && dw >= 30f) AppIcon(AIcon.Catchup, if (bf) Color.White else Accent2, Modifier.align(Alignment.TopEnd), 13.dp)
+                        if (reminded) AppIcon(AIcon.Bell, if (bf) Accent1 else Accent2, Modifier.align(Alignment.TopEnd), 13.dp)
+                        if (inArchive && dw >= 30f) AppIcon(AIcon.Catchup, if (bf) Accent1 else Accent2, Modifier.align(Alignment.TopEnd), 13.dp)
                         // Design: title on top, time below
                         if (dw >= 44f) Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             if (dw >= 72f) Text(
-                                e.title, color = if (past && !inArchive && !bf) Color(0xFF9AA0B2) else Tok.TextHi,
+                                e.title, color = if (bf) Color(0xFF10131C) else if (past && !inArchive) Color(0xFF9AA0B2) else Tok.TextHi,
                                 fontSize = 13.sp, fontWeight = if (isNow || bf) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, raw = true
                             )
                             Text(
-                                raw = true, text = hhmm(e.start) + " – " + hhmm(e.end), color = if (bf) Color(0xE6FFFFFF) else Muted,
+                                raw = true, text = hhmm(e.start) + " – " + hhmm(e.end), color = if (bf) Color(0xFF5A4A52) else Muted,
                                 fontSize = 12.sp, style = TNUM, maxLines = 1
                             )
                         }

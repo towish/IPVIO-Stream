@@ -3,7 +3,10 @@ package com.ipvio.stream
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -13,12 +16,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -32,10 +33,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -43,6 +49,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,11 +63,26 @@ import kotlinx.coroutines.withContext
 private val QuickBand = Color(0xE6090C14)
 private val QuickRowH = 52.dp
 
+/** T-116: soft shadow that keeps the floating texts readable over a bright picture. */
+private val QuickShadow = TextStyle(shadow = Shadow(Color(0x99000000), Offset(0f, 1.5f), 6f))
+
+/** T-116: stepped fade of the list rows towards the edges (Apple-style edge fade, per-row alpha). */
+private fun quickFade(slot: Int, total: Int, selected: Boolean): Float {
+    if (selected) return 1f
+    val d = kotlin.math.abs(slot - (total - 1) / 2f)
+    return when {
+        d <= 1f -> 1f
+        d <= 2f -> 0.72f
+        else -> 0.38f
+    }
+}
+
 /**
- * T-111: quick guide of the live player, like the mini guide of a Québec set-top box (Bell Fibe / Vidéotron Helix):
- * a band at the bottom while the picture keeps playing. Left: 5 channels around the focused one (number, logo, show now,
- * progress). Right: the last picture of the focused channel (or a muted live preview), its show and the next ones.
- * Filter chips: all channels, favorites, recently watched and the user's keyword collections. Rules in [QuickGuideLogic].
+ * T-111: quick guide of the live player, like the mini guide of a Québec set-top box (Bell Fibe / Vidéotron Helix).
+ * T-116 restyle (maintainer's design): the band became a floating group — filter rail on the left (all channels,
+ * favorites, recently watched and the user's keyword collections), 7 channels around the focused one in the middle
+ * (number, logo, show now, progress; the focused row is a white pill, the edge rows fade), the bare preview of the
+ * focused channel on the right (still or muted live preview, its show and the next one). Rules in [QuickGuideLogic].
  * Nothing here scans the whole channel list on the main thread: filters and numbers are built on Dispatchers.Default,
  * and only the visible rows ask for their program.
  */
@@ -153,21 +175,23 @@ fun QuickGuide(
             }
             when (k) {
                 Key.DirectionUp -> when {
-                    pos < 0 -> Unit // on the filter chips: Up stays there
+                    // T-116: the filters are a vertical rail now — Up/Down move inside it
+                    pos < 0 -> active = QuickGuideLogic.step(active, -1, filters.size)
                     pos > 0 -> pos = 0
-                    // T-114 (maintainer): the chips sit ABOVE the list — Up on the first channel must reach them
+                    // T-114 (maintainer): Left on the first channel reaches the rail; Up keeps that path too
                     QuickGuideLogic.upToChips(sel, pos) -> pos = -1
                     else -> { select(QuickGuideLogic.step(sel, -1, list.size)); pos = 0 }
                 }
                 Key.DirectionDown -> {
-                    if (pos < 0) pos = 0 else { select(QuickGuideLogic.step(sel, 1, list.size)); pos = 0 }
+                    if (pos < 0) active = QuickGuideLogic.step(active, 1, filters.size)
+                    else { select(QuickGuideLogic.step(sel, 1, list.size)); pos = 0 }
                 }
                 Key.DirectionRight -> {
-                    if (pos < 0) active = QuickGuideLogic.step(active, 1, filters.size)
+                    if (pos < 0) pos = 0
                     else if (pos < strip.size - 1) pos++
                 }
                 Key.DirectionLeft -> {
-                    if (pos < 0) active = QuickGuideLogic.step(active, -1, filters.size) else pos--
+                    if (pos < 0) Unit else pos--
                 }
                 Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                     if (!QuickGuideLogic.acceptsOk(ev.nativeKeyEvent.repeatCount)) return@onPreviewKeyEvent true
@@ -186,31 +210,38 @@ fun QuickGuide(
             true
         }.focusable()
     ) {
-        if (digits.isNotEmpty() || digitMsg != null) QuickDigits(digits, digitMsg, numbers, liveAll)
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(QuickBand).padding(horizontal = 28.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        // T-116 (maintainer's chosen mix): no band any more. A light veil on the left keeps the texts readable;
+        // the filter rail of V4, the floating list with the white focus pill of V3 and the bare preview of V2
+        // float over the picture, in the same glass language as the OK-menu dock (T-115).
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0x59000000), Color(0x33000000), Color.Transparent), startX = 0f, endX = 1050f)))
+        Row(
+            Modifier.align(Alignment.CenterStart).padding(start = 28.dp, end = 24.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Scrollable: with several collections the chips are wider than the screen; the active one stays in view
-                val chipState = rememberLazyListState()
-                LaunchedEffect(active, filters.size) { if (active < filters.size) chipState.animateScrollToItem(maxOf(active - 1, 0)) }
-                LazyRow(Modifier.weight(1f), state = chipState, horizontalArrangement = Arrangement.spacedBy(8.dp), userScrollEnabled = false) {
-                    itemsIndexed(filters) { i, f -> QuickChip(f, i == active, pos < 0 && i == active) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x9E0B0E17)).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(999.dp))
+                        .heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    filters.forEachIndexed { i, f -> QuickRailItem(f, i, i == active, pos < 0 && i == active) }
                 }
-                Text(raw = true, text = hhmm(nowSec), color = Muted, fontSize = 14.sp, style = TNUM)
+                Text(
+                    raw = true, text = quickRailName(filters.getOrNull(active), active), color = Color(0xFFFF8FA0),
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(104.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.weight(0.42f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    for ((slot, i) in QuickGuideLogic.window(list.size, sel).withIndex()) {
-                        val item = list[i]
-                        QuickRow(item, numbers[item.id] ?: -1, i == sel, item.id == curId, edge = slot == 0 || slot == QuickGuideLogic.VISIBLE - 1, nowSec)
-                    }
+            val win = QuickGuideLogic.window(list.size, sel, 7)
+            Column(Modifier.width(470.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for ((slot, i) in win.withIndex()) {
+                    val item = list[i]
+                    QuickRow(item, numbers[item.id] ?: -1, i == sel, item.id == curId, fade = quickFade(slot, win.size, i == sel), nowSec)
                 }
-                Box(Modifier.width(1.dp).height(QuickRowH * QuickGuideLogic.VISIBLE).background(Color(0x14FFFFFF)))
-                if (focused != null) QuickDetail(focused, curId, numbers[focused.id] ?: -1, strip, pos, nowSec, Modifier.weight(0.58f))
             }
+            if (focused != null) QuickPreview(focused, curId, numbers[focused.id] ?: -1, strip, pos, nowSec, Modifier.width(300.dp))
         }
+        if (digits.isNotEmpty() || digitMsg != null) QuickDigits(digits, digitMsg, numbers, liveAll)
     }
 }
 
@@ -236,24 +267,49 @@ private fun BoxScope.QuickDigits(digits: String, msg: String?, numbers: Map<Stri
     }
 }
 
+/** T-116: one circle of the filter rail — icon or collection emoji; white when focused, red when applied. */
 @Composable
-private fun QuickChip(f: QuickFilter, selected: Boolean, focused: Boolean) {
-    val shape = RoundedCornerShape(50)
+private fun QuickRailItem(f: QuickFilter, index: Int, selected: Boolean, focused: Boolean) {
     val bg = when {
         focused -> Color.White
         selected -> Accent1
-        else -> Color(0x14FFFFFF)
+        else -> Color.Transparent
     }
-    Text(
-        raw = !f.translate, text = f.label, color = if (focused) Color(0xFF0B0F19) else if (selected) OnAccent else Color(0xFFC5CDDC),
-        fontSize = 13.sp, maxLines = 1,
-        modifier = Modifier.clip(shape).background(bg).padding(horizontal = 12.dp, vertical = 4.dp)
-    )
+    val tint = when {
+        focused -> Color(0xFF0B0F19)
+        selected -> Color.White
+        else -> Color(0xFFC5CDDC)
+    }
+    Box(Modifier.size(54.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
+        when {
+            index == 0 -> Text(raw = true, text = "∞", color = tint, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            f.translate && f.label == "Favoriten" -> PlayerIcon(PIcon.StarOn, tint, size = 24.dp)
+            f.translate && f.label == "Zuletzt gesehen" -> PlayerIcon(PIcon.Replay, tint, size = 24.dp)
+            else -> Text(raw = true, text = quickGlyph(f.label), color = tint, fontSize = 19.sp)
+        }
+    }
+}
+
+/** Leading emoji / symbol of a collection label ("⚜ Postes québécois" → "⚜"); falls back to its first letter. */
+private fun quickGlyph(label: String): String {
+    val g = label.takeWhile { !it.isLetterOrDigit() }.trim()
+    return g.ifEmpty { label.firstOrNull { it.isLetterOrDigit() }?.toString() ?: "?" }
+}
+
+/** Short name under the rail: the active filter, one or two words. */
+private fun quickRailName(f: QuickFilter?, index: Int): String {
+    if (f == null) return ""
+    if (!f.translate) return f.label.dropWhile { !it.isLetterOrDigit() }.substringBefore(' ')
+    return when {
+        index == 0 -> Lang.tr("Alle Sender").substringBefore(' ')
+        f.label == "Favoriten" -> Lang.tr("Favoriten")
+        else -> Lang.tr(f.label)
+    }
 }
 
 /** One channel of the list: number, logo, show now and its progress. Fixed height, program loaded after a short rest. */
 @Composable
-private fun QuickRow(item: Item, num: Int, selected: Boolean, current: Boolean, edge: Boolean, nowSec: Long) {
+private fun QuickRow(item: Item, num: Int, selected: Boolean, current: Boolean, fade: Float, nowSec: Long) {
     val epg by produceState(Epg.peek(item) ?: emptyList(), item.id) {
         val cached = Epg.peek(item)
         value = cached ?: emptyList()
@@ -263,40 +319,44 @@ private fun QuickRow(item: Item, num: Int, selected: Boolean, current: Boolean, 
         value = Epg.now(item)
     }
     val nowE = Epg.current(epg)
-    val shape = RoundedCornerShape(DS.RadiusM)
-    val target = if (selected) Accent1.copy(alpha = 0.20f) else Color.Transparent
+    val shape = RoundedCornerShape(14.dp)
+    // T-116: the focused row is a white pill with dark text (Apple focus); the others float on the picture
+    val target = if (selected) Color.White else Color.Transparent
     val fill = if (DevicePerf.reduceVisuals) target else animateColorAsState(target, tween(150), label = "quickRow").value
     Row(
-        Modifier.fillMaxWidth().height(QuickRowH).clip(shape).background(fill),
+        Modifier.fillMaxWidth().height(QuickRowH).alpha(fade).clip(shape).background(fill).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(Modifier.width(4.dp).fillMaxHeight().background(if (selected) Accent1 else Color.Transparent))
         Text(
-            raw = true, text = if (num > 0) "$num" else "", color = if (current) Accent1 else if (selected) Color.White else Muted,
-            fontSize = 15.sp, fontWeight = FontWeight.Bold, style = TNUM, maxLines = 1, modifier = Modifier.width(44.dp)
+            raw = true, text = if (num > 0) "$num" else "", color = if (selected || current) Accent1 else Color(0xFFD8DEE9),
+            fontSize = 15.sp, fontWeight = FontWeight.Bold, style = if (selected) TNUM else TNUM.merge(QuickShadow), maxLines = 1, modifier = Modifier.width(40.dp)
         )
-        ChannelLogoBadge(item.logo, item.title, 34.dp)
-        Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ChannelLogoBadge(item.logo, item.title, 40.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                raw = true, text = nowE?.title ?: item.title, color = if (edge && !selected) Muted else Color.White,
-                fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis
+                raw = true, text = nowE?.title ?: item.title, color = if (selected) Color(0xFF10131C) else Color.White,
+                fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = if (selected) TextStyle.Default else QuickShadow
             )
-            if (nowE != null) QuickBar(QuickGuideLogic.progress(nowE, nowSec), Modifier.fillMaxWidth())
+            if (nowE != null) QuickBar(QuickGuideLogic.progress(nowE, nowSec), Modifier.fillMaxWidth(), track = if (selected) Color(0x26000000) else Color(0x29FFFFFF))
         }
     }
 }
 
 @Composable
-private fun QuickBar(frac: Float, modifier: Modifier) {
-    Box(modifier.height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x29FFFFFF))) {
+private fun QuickBar(frac: Float, modifier: Modifier, track: Color = Color(0x29FFFFFF)) {
+    Box(modifier.height(3.dp).clip(RoundedCornerShape(2.dp)).background(track)) {
         Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Accent1))
     }
 }
 
-/** Right column: still or live preview, number and name, the selected show, the strip of the next shows. */
+/**
+ * T-116 preview (the bare V2 of the design round): still or live preview, the selected show's title,
+ * number · channel · time, its progress and the next show — no card, no strip; Left/Right swaps the show.
+ */
 @Composable
-private fun QuickDetail(item: Item, curId: String, num: Int, strip: List<EpgEntry>, pos: Int, nowSec: Long, modifier: Modifier) {
+private fun QuickPreview(item: Item, curId: String, num: Int, strip: List<EpgEntry>, pos: Int, nowSec: Long, modifier: Modifier) {
     val ctx = LocalContext.current
     val shown = strip.getOrNull(pos.coerceAtLeast(0))
     // Live preview (setting, never on a weak device): only after the focus rests 1.5 s on a channel
@@ -310,42 +370,38 @@ private fun QuickDetail(item: Item, curId: String, num: Int, strip: List<EpgEntr
         live = true
     }
     DisposableEffect(Unit) { onDispose { LivePreviewHub.stopNow() } }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            val box = Modifier.size(width = 192.dp, height = 108.dp).clip(RoundedCornerShape(DS.RadiusM)).background(Color(0xFF1B2130))
-            Box(box, contentAlignment = Alignment.Center) {
-                val still = remember(item.id) { LiveStills.model(ctx, item) }
-                if (still != null) AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else ChannelLogoBadge(item.logo, item.title, 56.dp)
-                if (live) LivePreview(item, active = true, modifier = Modifier.fillMaxSize())
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(raw = true, text = (if (num > 0) "$num · " else "") + item.title, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    raw = true, text = shown?.title ?: item.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 26.sp
-                )
-                if (shown != null) {
-                    val action = when {
-                        pos <= 0 -> Lang.tr("Ansehen")
-                        Reminders.isSet(item.id, shown.start) -> Lang.tr("Erinnerung löschen")
-                        else -> Lang.tr("Erinnerung setzen")
-                    }
-                    Text(raw = true, text = "${hhmm(shown.start)}–${hhmm(shown.end)}  ·  OK = $action", color = Color(0xFFC5CDDC), fontSize = 13.sp, maxLines = 1)
-                    if (pos <= 0) QuickBar(QuickGuideLogic.progress(shown, nowSec), Modifier.width(180.dp))
-                }
-            }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val box = Modifier.fillMaxWidth().height(168.dp).shadow(18.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1B2130))
+        Box(box, contentAlignment = Alignment.Center) {
+            val still = remember(item.id) { LiveStills.model(ctx, item) }
+            if (still != null) AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else ChannelLogoBadge(item.logo, item.title, 56.dp)
+            if (live) LivePreview(item, active = true, modifier = Modifier.fillMaxSize())
         }
-        if (strip.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            strip.forEachIndexed { i, e ->
-                val on = i == pos
-                Column(
-                    Modifier.weight(if (i == 0) 1.3f else 1f).clip(RoundedCornerShape(DS.RadiusS))
-                        .background(if (on) Color(0x24FFFFFF) else Color(0x0DFFFFFF)).padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text(text = if (i == 0) "Jetzt" else hhmm(e.start), raw = i != 0, color = if (on) Accent1 else Muted, fontSize = 12.sp, maxLines = 1)
-                    Text(raw = true, text = e.title, color = if (on) Color.White else Color(0xFFC5CDDC), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+        Text(
+            raw = true, text = shown?.title ?: item.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 26.sp, style = QuickShadow
+        )
+        if (shown != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    raw = true, text = (if (num > 0) "$num · " else "") + item.title + " · ", color = Color(0xFFD8DEE9),
+                    fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = QuickShadow, modifier = Modifier.weight(1f, fill = false)
+                )
+                Text(
+                    raw = true, text = "${hhmm(shown.start)}–${hhmm(shown.end)}", color = Color(0xFFFF8FA0),
+                    fontSize = 13.5.sp, fontWeight = FontWeight.Bold, style = TNUM.merge(QuickShadow), maxLines = 1
+                )
+            }
+            if (pos <= 0) QuickBar(QuickGuideLogic.progress(shown, nowSec), Modifier.fillMaxWidth())
+            val next = strip.getOrNull(pos + 1)
+            if (next != null) Text(
+                raw = true, text = "${Lang.tr("Danach")} : ${next.title}", color = Color(0xFFD8DEE9),
+                fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = QuickShadow
+            )
+            if (pos > 0) {
+                val action = if (Reminders.isSet(item.id, shown.start)) Lang.tr("Erinnerung löschen") else Lang.tr("Erinnerung setzen")
+                Text(text = "OK = $action", color = Color(0xFFFF8FA0), fontSize = 13.sp, maxLines = 1)
             }
         }
     }
