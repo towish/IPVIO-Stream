@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -45,13 +47,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import java.net.URLEncoder
 
 fun openTrailer(ctx: Context, key: String?, title: String) {
-    val uri = if (key != null) "https://www.youtube.com/watch?v=$key"
-    else "https://www.youtube.com/results?search_query=" + URLEncoder.encode("$title Trailer", "UTF-8")
+    val i = Intent(Intent.ACTION_VIEW, Uri.parse(TrailerLogic.externalUrl(key, title))).addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+    // From an activity the trailer app starts in the app's own task, so Back returns to the detail page;
+    // a new task is only needed when the context is not an activity
+    if (ctx !is android.app.Activity) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
-        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
+        ctx.startActivity(i)
     } catch (e: Exception) {
         Toast.makeText(ctx, Lang.tr("Keine App zum Öffnen des Trailers gefunden"), Toast.LENGTH_LONG).show()
     }
@@ -87,6 +90,11 @@ fun DetailScreen(
     showActions: Boolean = true
 ) {
     val ctx = LocalContext.current
+    // Full detail page of a movie or series: no focus centring, the page does not jump while moving (see SmoothSpec)
+    DisposableEffect(embedded) {
+        if (!embedded) FocusScrollMode.off = true
+        onDispose { if (!embedded) FocusScrollMode.off = false }
+    }
     var tryNo by remember(item.id) { mutableIntStateOf(0) }
     // New-release titles are not in the playlist: info only, no dead Play button and no library buttons
     val infoOnly = NewReleases.isNewRelease(item)
@@ -149,8 +157,10 @@ private fun DetailScreenFull(
     BackHandler(enabled = !embedded, onBack = onBack)
     var meta by remember(item.id) { mutableStateOf(MetaRepo.cached(item)) }
     var metaDone by remember(item.id) { mutableStateOf(!MetaRepo.usable(item) || item.kind == Kind.LIVE) }
-    LaunchedEffect(item.id) {
-        MetaRepo.extended(ctx, item)?.let { meta = it }
+    // The age rating is fetched for older stored details only on the real detail page, not in the list preview (1.4.5)
+    val needAge = !embedded || showActions
+    LaunchedEffect(item.id, needAge) {
+        MetaRepo.extended(ctx, item, needAge = needAge)?.let { meta = it }
         metaDone = true
     }
     val credits by produceState<Credits?>(null, meta?.tmdbId) {
@@ -168,7 +178,9 @@ private fun DetailScreenFull(
     val resume = WatchStore.entries.firstOrNull { it.itemId == item.id }
     val resumeSE = remember(resume) { resume?.let { r -> if (r.season > 0 || r.ep > 0) r.season to r.ep else ResumeLogic.seasonEp(r.title) } }
     // Back from the player: open at exactly the episode that played last (once), otherwise at the resume point
-    val retSE = remember(item.id) { DetailReturn.take(item.id)?.takeIf { it.first > 0 || it.second > 0 } }
+    // T-085: read again on every return from the player (the page stays composed under the player)
+    val retVer = DetailReturn.version
+    val retSE = remember(item.id, retVer) { DetailReturn.take(item.id)?.takeIf { it.first > 0 || it.second > 0 } }
     val startSE = retSE ?: resumeSE
     var season by remember(item.id) { mutableIntStateOf(startSE?.first?.takeIf { it in seasons } ?: seasons.firstOrNull() ?: 1) }
     val eps = remember(item, season) { item.episodes.filter { it.season == season } }
@@ -187,17 +199,20 @@ private fun DetailScreenFull(
     val multi = item.kind == Kind.SERIES && item.episodes.any { it.variants.size > 1 }
     // Movies: the same movie in other qualities (own entries of the provider)
     val movieAlts by produceState(listOf(item), item, all) {
-        if (item.kind == Kind.MOVIE) value = withContext(Dispatchers.Default) { Sources.alternatives(item, all) }
+        // T-099: also the same movie in the other languages (lists show one language version per title)
+        if (item.kind == Kind.MOVIE) value = withContext(Dispatchers.Default) { Sources.withLanguages(item, all) }
     }
     val movieQs = remember(movieAlts) { QORDER.filter { q -> movieAlts.any { it.quality == q } } }
     // Round 14: choose the source of a movie explicitly (same movie several times in the playlist, e.g. HD and 4K)
     val movieVars: List<Variant> = remember(movieAlts) { Sources.asVariants(movieAlts) }
+    // T-099: a series in other languages is its own entry of the provider; the language choice opens that version
+    val seriesLangs = remember(item) { if (item.kind == Kind.SERIES) LangVersions.others(item) else emptyList() }
 
     fun save() = VariantPref.set(ctx, item.id, prefQ, prefLang, prefLabel)
     val qCap = remember { PlaybackPrefs.cap(ctx) }
     fun pick(ep: Episode) = pickVariant(ep, prefQ, prefLang, prefLabel, qCap)
     val playUrl = if (item.kind == Kind.SERIES) eps.firstOrNull()?.let { pick(it).url }
-        else movieVars.firstOrNull { it.label == prefLabel }?.url ?: item.url
+        else DownloadStore.localUrlFor(ctx, item) ?: (movieVars.firstOrNull { it.label == prefLabel }?.url ?: item.url)
 
     val tmdbId = meta?.tmdbId
     val imdbId = meta?.imdbId
@@ -387,11 +402,18 @@ private fun DetailScreenFull(
 
     LaunchedEffect(jumpOpen) { if (jumpOpen) { delay(80); runCatching { jumpReq.requestFocus() } } }
 
-    // Back from the player: highlight the episode that played last (list and section already stand there)
+    // Back from the player: open the season that played last, then highlight its episode (once per return)
+    var retDone by remember(retSE) { mutableStateOf(false) }
     LaunchedEffect(retSE) {
-        if (retSE == null) return@LaunchedEffect
+        val want = retSE?.first ?: return@LaunchedEffect
+        if (want in seasons && want != season) season = want
+    }
+    LaunchedEffect(retSE, season, eps.size) {
+        val r = retSE ?: return@LaunchedEffect
+        if (retDone || season != r.first) return@LaunchedEffect
+        retDone = true
         delay(120)
-        val idx = EpisodeLogic.indexOfNum(eps, retSE.second)
+        val idx = EpisodeLogic.indexOfNum(eps, r.second)
         if (idx >= 0 && eps.isNotEmpty()) { targetIdx[0] = idx; refocusEp = true; focusTick++ }
         else runCatching { playFocus.requestFocus() }
     }
@@ -423,16 +445,35 @@ private fun DetailScreenFull(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Bg)) {
+    // T-080: while the trailer plays on the detail page it is centred and the description and file info step aside
+    val touchInput = LocalInputModeManager.current.inputMode == InputMode.Touch
+    val headerTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    var trailerPaused by remember(item.id) { mutableStateOf(false) }
+    var trailerMenu by remember { mutableStateOf(false) }
+    var trailerInApp by remember { mutableStateOf(false) }
+    val trailerOk = !embedded && showActions && item.kind != Kind.LIVE && !DemoMode.active && General.trailerPreview && TrailerLogic.validKey(meta?.trailerKey)
+    val previewActive = trailerOk && !trailerPaused && (if (touchInput) headerTop else heroFocused)
+    // T-080: the trailer is really on the screen (the WebView has reported playback)
+    val trailerVisible = TrailerHole.rect != null
+    Box(Modifier.fillMaxSize().holeBackground(Bg)) {
         // Round 15: layout like the big picture of the home screen (image on the right, faded into the background at the left and bottom)
         // 17c: calm background image (the constant zoom cost too much computing time on the Fire TV)
-        meta?.backdrop?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopEnd) }
+        // While the trailer plays under the page the picture steps aside (TrailerHole)
+        meta?.backdrop?.let { AsyncImage(it, null, Modifier.fillMaxSize().graphicsLayer { alpha = if (TrailerHole.rect != null && !embedded) 0f else 1f }, contentScale = ContentScale.Crop, alignment = Alignment.TopEnd) }
+        // Trailer behind the header after 2 s, like Prime Video (only on the real detail page, while the header has focus)
+        if (trailerOk) {
+            // Remote (TV): while the header buttons have focus. Touch: while the header is on screen (previewActive)
+            TrailerPreview(meta?.trailerKey, active = previewActive, modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.8f).aspectRatio(16f / 9f), trailerLang = meta?.trailerLang)
+        }
+        // T-080: no dark gradients while the trailer plays, so the picture is seen as it is
+        if (!trailerVisible) {
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg, 0.3f to Bg.copy(alpha = .92f), 0.55f to Bg.copy(alpha = .5f), 0.8f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Bg.copy(alpha = .5f), 0.2f to Color.Transparent, 0.55f to Bg.copy(alpha = .78f), 0.8f to Bg)))
+        }
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(horizontal = 28.dp, vertical = 36.dp)) {
             item {
                 Box(
-                    Modifier.fillMaxWidth().heightIn(min = dpx(if (embedded) 400 else 560))
+                    Modifier.fillMaxWidth().heightIn(min = dpx(if (embedded) 400 else 560)).then(if (trailerVisible) Modifier.fillParentMaxHeight() else Modifier)
                         .onPreviewKeyEvent { ev ->
                             if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
                                 if (onTopUp != null) {
@@ -451,15 +492,17 @@ private fun DetailScreenFull(
                 ) {
                     Column(Modifier.align(if (embedded && !showActions) Alignment.TopStart else Alignment.BottomStart).widthIn(max = dpx(980)).padding(bottom = dpx(18)), verticalArrangement = Arrangement.spacedBy(dpx(12))) {
                         // Round 17b: overline with glow bar, huge title (design "Cinematic Remake", picture 2)
-                        Row(horizontalArrangement = Arrangement.spacedBy(dpx(14)), verticalAlignment = Alignment.CenterVertically) {
+                        if (!trailerVisible) Row(horizontalArrangement = Arrangement.spacedBy(dpx(14)), verticalAlignment = Alignment.CenterVertically) {
                             Kicker(kindLabel(item.kind), raw = false)
                             qualityOf(item)?.let { PreviewQualityBadge(it) }
                         }
-                        Text(raw = true, text = item.title, color = Tok.TextHi, fontSize = spx(84), lineHeight = spx(84), fontWeight = FontWeight.ExtraBold,
+                        if (!trailerVisible) Text(raw = true, text = item.title, color = Tok.TextHi, fontSize = spx(84), lineHeight = spx(84), fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-1.5).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        HeroMetaLine(item, meta, dots = false)
+                        if (!trailerVisible) HeroMetaLine(item, meta, dots = false)
+                        // Tracks of the file read from its header (T-033, issue #24); series: first episode of the shown season
+                        if (showActions && item.kind != Kind.LIVE && !DemoMode.active && !trailerVisible) playUrl?.let { ProbeLine(it) }
                         // Movie started: small progress bar with remaining time
-                        if (item.kind != Kind.SERIES && resume != null && resume.dur > 0 && !ResumeLogic.finished(resume.pos, resume.dur)) {
+                        if (!trailerVisible && item.kind != Kind.SERIES && resume != null && resume.dur > 0 && !ResumeLogic.finished(resume.pos, resume.dur)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dpx(10))) {
                                 Box(Modifier.width(dpx(180)).height(dpx(4)).clip(RoundedCornerShape(50)).background(Color(0x40FFFFFF))) {
                                     Box(Modifier.fillMaxWidth((resume.pos.toFloat() / resume.dur).coerceIn(0f, 1f)).fillMaxHeight().background(Accent2))
@@ -467,6 +510,7 @@ private fun DetailScreenFull(
                                 Text("noch " + ((resume.dur - resume.pos) / 60000).coerceAtLeast(1) + " Min", color = Muted, fontSize = spx(14))
                             }
                         }
+                        if (!trailerVisible) {
                         if (meta?.overview == null && !metaDone) {
                             // Loading skeleton instead of briefly "No description found."
                             val sk = shimmerColor()
@@ -489,6 +533,7 @@ private fun DetailScreenFull(
                         if (showActions && (descOverflow || descExpanded) && (descExpanded || (meta?.overview?.length ?: 0) > FULL_TEXT_CHARS)) {
                             DetailPill(if (descExpanded) "Weniger" else "Mehr lesen", Modifier.onFocusChanged { topMoreFocused = it.isFocused }, trailing = if (descExpanded) AIcon.Up else AIcon.Down) { descExpanded = !descExpanded }
                         }
+                        }
                         if (showActions) {
                         Spacer(Modifier.height(4.dp))
                         // Buttons in the style of the big picture, smaller (round 15). Padding: the enlarged button would otherwise be cut off.
@@ -500,6 +545,7 @@ private fun DetailScreenFull(
                         ) {
                             val bh = 44
                             Row(Modifier.onFocusChanged { topRowFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
+                                if (trailerVisible) HeroButton(if (trailerPaused) "Trailer weiter" else "Trailer stoppen", if (trailerPaused) AIcon.Play else AIcon.Close, false, Modifier, bh) { trailerPaused = !trailerPaused }
                                 if (resume != null) {
                                     val oneSeason = seasons.size <= 1
                                     val label = when {
@@ -522,14 +568,28 @@ private fun DetailScreenFull(
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
+                            if (!trailerVisible) Row(horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
                                 val inList = Library.isWatch(item.id)
                                 HeroButton(if (inList) "In Meiner Liste" else "Meine Liste", if (inList) AIcon.Check else AIcon.Plus, false, Modifier, bh) { Library.toggleWatch(ctx, item.id) }
                                 // Round 14: movies and series as favorites (appear under "Favorites")
                                 val fav = Library.isFav(item.id)
                                 HeroButton(if (fav) "Favorit" else "Zu Favoriten", if (fav) AIcon.HeartFilled else AIcon.Heart, false, Modifier, bh) { Library.toggleFav(ctx, item.id) }
-                                HeroButton("Trailer", AIcon.Play, false, Modifier, bh) { openTrailer(ctx, meta?.trailerKey, item.title) }
+                                if (trailerOk) HeroButton(if (trailerPaused) "Trailer weiter" else "Trailer stoppen", if (trailerPaused) AIcon.Play else AIcon.Close, false, Modifier, bh) { trailerPaused = !trailerPaused }
+                                HeroButton("Trailer", AIcon.Play, false, Modifier, bh) {
+                                    // T-032: with the automatic trailer on, YouTube opens at once; otherwise the user chooses (T-080)
+                                    if (General.trailerPreview) openTrailer(ctx, meta?.trailerKey, item.title) else trailerMenu = true
+                                }
+                                if (trailerMenu) OptionPopup(listOf("In der App abspielen", "Mit YouTube öffnen"), -1, { trailerMenu = false }) { i ->
+                                    trailerMenu = false
+                                    if (i == 0) trailerInApp = true else openTrailer(ctx, meta?.trailerKey, item.title)
+                                }
+                                if (trailerInApp) TrailerDialog(meta?.trailerKey, onClose = { trailerInApp = false }, onOpenExternal = { openTrailer(ctx, meta?.trailerKey, item.title) })
                                 HeroButton("Extern", AIcon.External, false, Modifier, bh) { playUrl?.let { openExternal(ctx, it, item.title) } }
+                                // T-052a: download of a movie file (step 1)
+                                playUrl?.let { VodDownloadButton(item, it, bh) }
+                                // T-052a / T-055: every episode of the shown season goes into the download queue (best quality each).
+                                // Shown for every series, also before the first play (it was only inside the resume branch).
+                                if (item.kind == Kind.SERIES && eps.isNotEmpty()) SeasonDownloadButton(item, eps, { ep -> pick(ep).url }, bh)
                                 // Web sources (Streambert-style, keyed by TMDB id): movies directly; a series starts
                                 // with the episode Play would start (current season, its first episode, TMDB numbering)
                                 val wsTmdb = tmdbId ?: 0
@@ -546,7 +606,9 @@ private fun DetailScreenFull(
                                 }
                             }
                             // Watched by hand: movie, season, whole series (also reachable per episode: long OK / menu key on the row)
-                            Row(horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
+                            if (!trailerVisible) Row(horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
+                                // Own row for the episode picker: the top row is already full and cut off the button
+                                if (item.kind == Kind.SERIES && eps.isNotEmpty()) EpisodePickButton(item, eps, { ep -> pick(ep).url }, bh)
                                 // A finished resume point would otherwise keep offering "Continue"
                                 fun dropResume(keys: Collection<Long>) {
                                     if (resume == null) return
@@ -556,19 +618,31 @@ private fun DetailScreenFull(
                                 if (item.kind == Kind.SERIES) {
                                     val seasonKeys = eps.map { ResumeLogic.key(it.season, it.num) }
                                     val seasonSeen = seasonKeys.isNotEmpty() && seasonKeys.all { progress[it]?.done == true }
-                                    HeroButton(if (seasonSeen) "Staffel zurücksetzen" else "Staffel gesehen", if (seasonSeen) AIcon.Rewind else AIcon.Check, false, Modifier, bh) {
+                                    val allKeys = item.episodes.map { ResumeLogic.key(it.season, it.num) }
+                                    val allSeen = allKeys.isNotEmpty() && allKeys.all { progress[it]?.done == true }
+                                    fun toggleSeason() {
                                         EpProgress.mark(ctx, item.id, seasonKeys, !seasonSeen)
                                         if (!seasonSeen) dropResume(seasonKeys)
                                         progVer++
                                     }
+                                    fun toggleAll() {
+                                        EpProgress.mark(ctx, item.id, allKeys, !allSeen)
+                                        if (!allSeen) dropResume(allKeys)
+                                        progVer++
+                                    }
                                     if (seasons.size > 1) {
-                                        val allKeys = item.episodes.map { ResumeLogic.key(it.season, it.num) }
-                                        val allSeen = allKeys.isNotEmpty() && allKeys.all { progress[it]?.done == true }
-                                        HeroButton(if (allSeen) "Serie zurücksetzen" else "Serie gesehen", if (allSeen) AIcon.Rewind else AIcon.Check, false, Modifier, bh) {
-                                            EpProgress.mark(ctx, item.id, allKeys, !allSeen)
-                                            if (!allSeen) dropResume(allKeys)
-                                            progVer++
-                                        }
+                                        // One button for both cases: it opens a small choice (this season or the whole series)
+                                        var watchedOpen by remember { mutableStateOf(false) }
+                                        HeroButton("Gesehen", AIcon.Check, false, Modifier, bh) { watchedOpen = true }
+                                        if (watchedOpen) WatchedChoiceDialog(
+                                            seasonLabel = if (seasonSeen) "Staffel zurücksetzen" else "Staffel gesehen",
+                                            allLabel = if (allSeen) "Serie zurücksetzen" else "Serie gesehen",
+                                            onSeason = { toggleSeason(); watchedOpen = false },
+                                            onAll = { toggleAll(); watchedOpen = false },
+                                            onClose = { watchedOpen = false }
+                                        )
+                                    } else {
+                                        HeroButton(if (seasonSeen) "Staffel zurücksetzen" else "Staffel gesehen", if (seasonSeen) AIcon.Rewind else AIcon.Check, false, Modifier, bh) { toggleSeason() }
                                     }
                                 } else if (item.kind == Kind.MOVIE) {
                                     val k = ResumeLogic.key(0, 0)
@@ -584,7 +658,7 @@ private fun DetailScreenFull(
                                 }
                             }
                         }
-                        if (item.kind == Kind.MOVIE && movieAlts.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!trailerVisible && item.kind == Kind.MOVIE && movieAlts.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             // Choose the source explicitly (takes precedence over quality) or automatically to suit the device
                             val so = listOf("Automatisch") + movieVars.map { it.label }
                             DropdownPill("Quelle", prefLabel ?: "Automatisch", so, so.indexOf(prefLabel).coerceAtLeast(0), active = prefLabel != null) {
@@ -604,7 +678,7 @@ private fun DetailScreenFull(
                             else "Diese Quelle war zuletzt nicht erreichbar.",
                             DS.Gold, 14.sp, iconSize = 16.dp, maxLines = 3
                         )
-                        if (multi) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!trailerVisible && multi) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (qualities.size > 1) {
                                 val qo = listOf("Automatisch (passend zum Gerät)") + qualities
                                 DropdownPill("Qualität", prefQ ?: "Automatisch", qo, qo.indexOf(prefQ).coerceAtLeast(0), active = prefQ != null) {
@@ -625,8 +699,13 @@ private fun DetailScreenFull(
                             }
                             Text("gilt für alle Folgen", color = Muted, fontSize = 13.sp)
                         }
+                        if (!trailerVisible && seriesLangs.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val versions = listOf(item) + seriesLangs
+                            val names = versions.map { LangTagLogic.name(it.lang) }
+                            DropdownPill("Sprache", names[0], names, 0) { if (it > 0) onOpenItem(versions[it]) }
+                        }
                         credits?.directors?.takeIf { it.isNotEmpty() }?.let { ds ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!trailerVisible) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Regie", color = Muted, fontSize = 14.sp)
                                 ds.take(3).forEach { d -> DetailPill(d.name) { onPerson(PersonRef(d.id, d.name, d.photo, item.id)) } }
                             }
@@ -766,7 +845,13 @@ private fun DetailScreenFull(
                                         if (!seen && resumeSE?.let { ResumeLogic.key(it.first, it.second) } == k) WatchStore.remove(ctx, item.id)
                                         progVer++
                                     }
-                                ) { onPlay(v.url, item.title + " S" + ep.season + "E" + ep.num, 0L) }
+                                    , dlState = DownloadStore.progress[DownloadLogic.keyFor(episodeDownloadItem(item, ep))],
+                                    onMenu = { startEpisodeDownload(ctx, item, ep, v.url) }
+                                ) {
+                                    // a finished download plays from the device, otherwise the stream as before
+                                    val local = DownloadStore.localUrlFor(ctx, episodeDownloadItem(item, ep))
+                                    onPlay(local ?: v.url, item.title + " S" + ep.season + "E" + ep.num, 0L)
+                                }
                             }
                         }
                     }
@@ -801,8 +886,23 @@ private fun DetailScreenFull(
     }
 }
 
+/** "Watched" choice of a series with several seasons: this season or the whole series. Each toggles its own state. */
 @Composable
-private fun EpisodeRow(ep: Episode, em: EpMeta?, v: Variant, prog: ResumeLogic.EpPos?, modifier: Modifier, onFocus: () -> Unit, onToggleSeen: () -> Unit, onClick: () -> Unit) {
+private fun WatchedChoiceDialog(seasonLabel: String, allLabel: String, onSeason: () -> Unit, onAll: () -> Unit, onClose: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(
+            Modifier.width(560.dp).clip(RoundedCornerShape(DS.RadiusL)).background(Tok.GlassStrong).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            PillButton(seasonLabel, light = true) { onSeason() }
+            PillButton(allLabel, light = true) { onAll() }
+            PillButton("Abbrechen") { onClose() }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(ep: Episode, em: EpMeta?, v: Variant, prog: ResumeLogic.EpPos?, modifier: Modifier, onFocus: () -> Unit, onToggleSeen: () -> Unit, dlState: Int? = null, onMenu: (() -> Unit)? = null, onClick: () -> Unit) {
     var f by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(dpx(16))
     // Round 17b: the selected episode floats forward (glass, shadow, slightly larger) instead of a white frame; the others stay calm
@@ -815,6 +915,8 @@ private fun EpisodeRow(ep: Episode, em: EpMeta?, v: Variant, prog: ResumeLogic.E
             .border(1.dp, if (f) Color(0x33FFFFFF) else Color.Transparent, shape)
             .onFocusChanged { f = it.isFocused; if (it.isFocused) onFocus() }
             .favKeys(onToggleSeen)
+            // T-052a: menu key starts the download of this episode
+            .then(if (onMenu != null) Modifier.onPreviewKeyEvent { ev -> if (ev.type == KeyEventType.KeyDown && ev.key == Key.Menu) { onMenu(); true } else false } else Modifier)
             .clickable(onClick = onClick)
             .padding(dpx(14)),
         horizontalArrangement = Arrangement.spacedBy(dpx(22)), verticalAlignment = Alignment.CenterVertically
@@ -844,6 +946,9 @@ private fun EpisodeRow(ep: Episode, em: EpMeta?, v: Variant, prog: ResumeLogic.E
                 em?.imdb?.let { Badge("IMDb $it", Color(0xFFF5C518), Color.Black) }
                 if (em?.imdb == null) em?.rating?.let { RatingBadge(it, Color(0x26FFFFFF)) }
                 em?.runtime?.let { Badge("$it Min") }
+                // T-052a: download state of the episode
+                if (dlState == DownloadStore.DONE) Badge("Heruntergeladen", DS.Scrim, Accent2)
+                else if (dlState != null && dlState >= 0) Badge(Lang.tr("Lädt {0} %").replace("{0}", dlState.toString()), DS.Scrim, Accent2)
             }
             em?.air?.let { Text(raw = true, text = it, color = Muted, fontSize = spx(16)) }
             em?.overview?.let { Text(raw = true, text = it, color = if (f) Tok.TextMid else Tok.TextLow, fontSize = spx(18), lineHeight = spx(25), maxLines = 3, overflow = TextOverflow.Ellipsis) }

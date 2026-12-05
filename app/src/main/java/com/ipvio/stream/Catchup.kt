@@ -7,9 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.Request
 import org.json.JSONObject
@@ -22,7 +22,7 @@ import java.util.TimeZone
  * Stored per playlist in pl_*.cu so the start from the cache works without network. Logic in [CatchupLogic].
  */
 object Catchup {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + BgWork.io + BgWork.guard)   // T-093: background priority
     private val client = Net.withTimeouts(15, 90)
     private const val REFRESH_MS = 24 * 3600_000L
 
@@ -143,6 +143,7 @@ object Catchup {
         val due = srcs.indices.filter { srcs[it].x != null && System.currentTimeMillis() - srcs[it].saved.xtAt >= REFRESH_MS }
         if (due.isEmpty()) return
         job = scope.launch {
+            delay(StartupLogic.CATCHUP_DELAY_MS)   // T-047: not in the first seconds after a start
             for (i in due) {
                 val s = srcs[i]; val x = s.x ?: continue
                 val api = "${x.host}/player_api.php?username=${x.user}&password=${x.pass}"

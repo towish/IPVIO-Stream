@@ -76,6 +76,12 @@ object PlaybackPrefs {
     /** On stutter/error switch automatically to another (smaller) source. */
     var autoFallback by mutableStateOf(true)
         private set
+    /** Detail page reads the tracks of the stream from its header (MediaProbe, T-033). */
+    var probe by mutableStateOf(true)
+        private set
+    /** #146: tunneled playback for Live TV (video and audio through one hardware path). Off by default. */
+    var tunneling by mutableStateOf(false)
+        private set
     /** Learned limit: 3 = at most Full HD (4K stuttered here several times), 0 = none. */
     var learnedCap by mutableIntStateOf(0)
         private set
@@ -91,6 +97,8 @@ object PlaybackPrefs {
         val p = prefs(c)
         quality = p.getInt("quality", QualityLogic.AUTO).coerceIn(0, 3)
         autoFallback = p.getBoolean("fallback", true)
+        probe = p.getBoolean("probe", true)
+        tunneling = p.getBoolean("tunneling", false)
         learnedCap = p.getInt("learned_cap", 0)
         fails4k = p.getInt("fails_4k", 0)
     }
@@ -104,6 +112,8 @@ object PlaybackPrefs {
 
     fun setQuality(c: Context, v: Int) { quality = v.coerceIn(0, 3); prefs(c).edit().putInt("quality", quality).apply() }
     fun setFallback(c: Context, v: Boolean) { autoFallback = v; prefs(c).edit().putBoolean("fallback", v).apply() }
+    fun setProbe(c: Context, v: Boolean) { probe = v; prefs(c).edit().putBoolean("probe", v).apply() }
+    fun setTunneling(c: Context, v: Boolean) { tunneling = v; prefs(c).edit().putBoolean("tunneling", v).apply() }
 
     /** 4K had to give way here (stutter/decoder). After two times the automatic mode plays at most Full HD. */
     fun note4kTrouble(c: Context) {
@@ -224,21 +234,45 @@ object DeadLinks {
 
 /**
  * Several sources of the same movie (e.g. "Matrix" in 4K, FHD and HD as separate entries of the provider):
- * same kind, same cleaned title and same year. The language stays the same – the app never switches the language by itself.
+ * same kind, same cleaned title and same year. The language stays the same – the app never switches the language by itself
+ * (T-099: other languages only when chosen on the detail page, see [withLanguages]).
  */
 object Sources {
-    fun alternatives(item: Item, all: List<Item>): List<Item> {
-        if (item.kind != Kind.MOVIE) return listOf(item)
-        val k = item.mk
-        val same = all.filter { it.kind == Kind.MOVIE && it.lang == item.lang && it.mk == k }
-        return if (same.isEmpty()) listOf(item) else (listOf(item) + same.filter { it.id != item.id })
+    /** T-069c: number index of the movies of the shown playlist, built in the background ([buildIndex], [use]); null until then. */
+    @Volatile private var index: MovieSourceIndex? = null
+
+    /** Same result as before; uses the index when it was built for this list, otherwise the pass over [all]. */
+    fun alternatives(item: Item, all: List<Item>): List<Item> =
+        index?.takeIf { it.all === all }?.alternatives(item) ?: MovieSourcesLogic.scan(item, all)
+
+    /** The index for [all]: the current one if it was built for this list, otherwise a new one (call off the main thread). */
+    fun buildIndex(all: List<Item>): MovieSourceIndex = index?.takeIf { it.all === all } ?: MovieSourceIndex.build(all)
+
+    /** Makes [idx] the index used by [alternatives] (replaces the previous list's index). */
+    fun use(idx: MovieSourceIndex) { index = idx }
+
+    /** Frees the index (new playlist, low memory); [alternatives] then scans until [prepare] runs again. */
+    fun clearIndex() { index = null }
+
+    /**
+     * T-099: the sources of [item] in its language first, then the same movie in the other languages with their sources.
+     * Lists show one language version per title; the detail page offers the others here. Choosing one is the only way the
+     * language changes: playback never switches the language by itself (see MainActivity.start).
+     */
+    fun withLanguages(item: Item, all: List<Item>): List<Item> {
+        val own = alternatives(item, all)
+        val others = LangVersions.others(item)
+        if (item.kind != Kind.MOVIE || others.isEmpty()) return own
+        return (own + others.flatMap { alternatives(it, all) }).distinctBy { it.id }
     }
 
     fun asVariants(list: List<Item>): List<Variant> {
         // Make labels unique (same quality in the same folder: "HD · Movies (2)") so they can be selected
         val seen = HashMap<String, Int>()
+        // T-099: with versions in several languages the language comes first in the label (one language: as before)
+        val multiLang = list.map { it.lang }.distinct().size > 1
         return list.map {
-            val base = listOfNotNull(it.quality, it.group.take(18)).joinToString(" · ").ifBlank { "Quelle" }
+            val base = listOfNotNull(if (multiLang) LangTagLogic.name(it.lang) else null, it.quality, it.group.take(18)).joinToString(" · ").ifBlank { "Quelle" }
             val n = (seen[base] ?: 0) + 1
             seen[base] = n
             Variant(it.url, if (n == 1) base else "$base ($n)", it.quality, it.lang)

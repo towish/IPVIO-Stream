@@ -184,3 +184,36 @@ http://h/live/trt.ts
         assertEquals(listOf("Alle Sender", "CA: Canada FR", "Québec", "USA News", "USA Entertainment"), cats.map { it.name })
     }
 }
+
+class GuideCollection8kTest {
+    private fun ch(id: String, title: String, group: String) = Item(id, Kind.LIVE, title, null, "http://x/$id", null, group)
+
+    @Test fun defaultQuebecCollectionFinds8kNames() {
+        val qc = GuideCollectionLogic.defaultCollections().first { it.id == 1 }
+        val all = listOf(
+            ch("1", "CA FR: ICI TELEVISION HD", "CA| GENERAL FR"),
+            ch("2", "CA FR: TVA HD", "CA| CINEMA FR"),
+            ch("3", "CA FR: SUPER ECRAN 1 HD", "CA| CINEMA FR"),
+            ch("4", "CA FR: NOOVO V-TELE HD", "CA| GENERAL FR"),
+            ch("5", "CA FR: CNN", "US| NEWS"),
+            ch("6", "CA: CBC TORONTO", "CA| CANADA")
+        )
+        val got = GuideCollectionLogic.itemsOf(qc, all).map { it.id }
+        assertEquals(listOf("1", "2", "3", "4"), got.sorted())
+    }
+
+    @Test fun migrationRetunesTheOldDefaultKeywords() {
+        val old = CollectionDef(1, "Postes québécois", "⚜",
+            listOf("tva", "radio-canada", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d"), listOf("quebec"), 0)
+        val out = GuideCollectionLogic.migrateDefaults(listOf(old) + GuideCollectionLogic.defaultCollections().drop(1))
+        val qc = out.first { it.id == 1 }
+        assertTrue(qc.nameKeywords.contains("ici"))
+        assertTrue(qc.groupKeywords.contains("fr"))
+    }
+
+    @Test fun migrationLeavesCustomisedKeywordsAlone() {
+        val custom = CollectionDef(1, "Postes québécois", "⚜", listOf("tva"), listOf("quebec"), 0)
+        val out = GuideCollectionLogic.migrateDefaults(listOf(custom))
+        assertEquals(listOf("tva"), out.first { it.id == 1 }.nameKeywords)
+    }
+}

@@ -7,6 +7,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 // Colors come from the design state (Look.kt): when the theme is switched the whole app changes immediately.
@@ -162,7 +166,8 @@ fun buttonColors(focused: Boolean, primary: Boolean): ButtonColors = when {
 /** Soft glow in the highlight color around focused cards (colored on Android 9+, neutral below). */
 fun Modifier.focusGlow(focused: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier =
     // Round 14 (user's wish): no colored glow around selected fields any more, only a subtle dark shadow
-    if (!focused) this else this.shadow(10.dp, shape, clip = false, ambientColor = Tok.Lift, spotColor = Tok.Lift)
+    // T-070: no shadow with "Weak device" (a shadow is drawn on every frame of the focus animation)
+    if (!focused || DevicePerf.reduceVisuals) this else this.shadow(10.dp, shape, clip = false, ambientColor = Tok.Lift, spotColor = Tok.Lift)
 
 @Composable
 fun FocusButton(text: String, modifier: Modifier = Modifier, primary: Boolean = false, compact: Boolean = false, onClick: () -> Unit) {
@@ -195,7 +200,9 @@ fun Field(
     /** "Done" on the on-screen keyboard. */
     onDone: (() -> Unit)? = null,
     /** Start in edit mode right away (keyboard opens without pressing OK first). */
-    autoOpen: Boolean = false
+    autoOpen: Boolean = false,
+    /** Height of the field (default 62 dp; the search screen uses a smaller one, #101). */
+    height: Dp = 62.dp
 ) {
     var f by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(autoOpen) }
@@ -217,7 +224,7 @@ fun Field(
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier
-            .fillMaxWidth().height(62.dp)
+            .fillMaxWidth().height(height)
             .clip(shape).background(Surf)
             .border(DS.Border, if (f) Accent2 else Surf2, shape)
             .padding(horizontal = 20.dp),
@@ -288,4 +295,17 @@ fun shimmerColor(): Color {
 @Composable
 fun SkeletonBox(modifier: Modifier, color: Color = shimmerColor(), shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(DS.RadiusXs)) {
     Box(modifier.clip(shape).background(color))
+}
+
+/**
+ * Message under the buttons of a settings page (issue 11). The settings page only scrolls to the focused button, so a text
+ * below it stayed outside the screen on TV ("nothing happens"): every new message scrolls itself into view.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun StatusLine(text: String?, color: Color = Accent2, fontSize: TextUnit = 16.sp, modifier: Modifier = Modifier) {
+    if (text.isNullOrBlank()) return
+    val req = remember { BringIntoViewRequester() }
+    LaunchedEffect(text) { runCatching { req.bringIntoView() } }
+    Text(text, color = color, fontSize = fontSize, fontWeight = FontWeight.SemiBold, modifier = modifier.bringIntoViewRequester(req))
 }

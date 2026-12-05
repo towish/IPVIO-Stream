@@ -65,8 +65,10 @@ object GuideCollectionLogic {
     fun defaultCollections(): List<CollectionDef> = listOf(
         CollectionDef(
             1, "Postes québécois", "⚜",
-            listOf("tva", "radio-canada", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d"),
-            listOf("quebec"), 0
+            listOf("tva", "radio-canada", "ici", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d",
+                "super ecran", "canal vie", "evasion", "series", "addik", "teletoon", "tele toon", "yoopa",
+                "z tele", "prise", "meteo", "historia"),
+            listOf("quebec", "fr"), 0
         ),
         CollectionDef(
             2, "Sports Canada", "🇨🇦",
@@ -115,14 +117,27 @@ object GuideCollectionLogic {
         )
     )
 
+    /** Name keywords of the first default collection as shipped before the 8K provider retune. */
+    private val OLD_QC_NAME_KEYWORDS = listOf("tva", "radio-canada", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d")
+    private val OLD_QC_GROUP_KEYWORDS = listOf("quebec")
+
     /**
      * Upgrade a stored list that only has the first default collection (Quebec, id 1)
      * with the sports collections added later (ids 2+). Lists the user already edited
      * (Quebec deleted, or a collection with id >= 2 present) are left alone.
+     * A Quebec collection still carrying the exact old default keywords gets the retuned
+     * keyword set (the new provider names its channels differently: "ICI Télévision",
+     * "Super Écran" in a cinema category, French groups without "quebec" in the name).
      */
     fun migrateDefaults(list: List<CollectionDef>): List<CollectionDef> {
-        if (list.none { it.id == 1 } || list.any { it.id >= 2 }) return list
-        return list + defaultCollections().drop(1)
+        var out = list
+        val qc = out.firstOrNull { it.id == 1 }
+        if (qc != null && qc.nameKeywords == OLD_QC_NAME_KEYWORDS && qc.groupKeywords == OLD_QC_GROUP_KEYWORDS) {
+            val fresh = defaultCollections().first { it.id == 1 }
+            out = out.map { if (it.id == 1) it.copy(nameKeywords = fresh.nameKeywords, groupKeywords = fresh.groupKeywords) else it }
+        }
+        if (out.none { it.id == 1 } || out.any { it.id >= 2 }) return out
+        return out + defaultCollections().drop(1)
     }
 
     /**

@@ -41,15 +41,15 @@ object QcLineupLogic {
 
     val LINEUP: List<Entry> = listOf(
         // French channels (Bell Fibe Québec 100–199)
-        Entry(101, "ICI Radio-Canada Télé", listOf("ICI Radio-Canada Télé", "ICI Radio-Canada", "Radio-Canada", "Radio-Canada Télé", "ICI Télé", "ICI", "SRC"),
+        Entry(101, "ICI Radio-Canada Télé", listOf("ICI Radio-Canada Télé", "ICI Radio-Canada", "Radio-Canada", "Radio-Canada Télé", "ICI Télé", "ICI Télévision", "ICI Télé 2", "ICI", "SRC"),
             calls = mapOf("cbft" to REGION_MONTREAL, "cbvt" to REGION_QUEBEC, "cksh" to REGION_SHERBROOKE, "cboft" to REGION_OUTAOUAIS)),
-        Entry(102, "Noovo", listOf("Noovo", "V Télé", "VTélé", "V"),
+        Entry(102, "Noovo", listOf("Noovo", "Noovo V Télé", "V Télé", "VTélé", "V", "V Québec City"),
             calls = mapOf("cfjp" to REGION_MONTREAL, "cfap" to REGION_QUEBEC, "cfks" to REGION_SHERBROOKE, "cfgs" to REGION_OUTAOUAIS)),
         Entry(103, "TVA", listOf("TVA"),
             calls = mapOf("cftm" to REGION_MONTREAL, "cfcm" to REGION_QUEBEC, "chlt" to REGION_SHERBROOKE, "chot" to REGION_OUTAOUAIS)),
         Entry(104, "Télé-Québec", listOf("Télé-Québec", "TeleQuebec", "CIVM")),
         Entry(105, "MétéoMédia", listOf("MétéoMédia", "Météo Média", "Meteo")),
-        Entry(108, "RDS", listOf("RDS", "Réseau des sports")),
+        Entry(108, "RDS", listOf("RDS", "RDS 1", "Réseau des sports")),
         Entry(109, "RDS2", listOf("RDS 2")),
         Entry(110, "RDS Info", listOf("RDS Info")),
         Entry(111, "TVA Sports", listOf("TVA Sports", "TVA Sport")),
@@ -60,7 +60,7 @@ object QcLineupLogic {
         Entry(118, "Euronews", listOf("Euronews", "Euronews Français")),
         Entry(119, "TéléMag", listOf("TéléMag", "Télé Mag")),
         Entry(120, "Addik", listOf("Addik", "AddikTV", "Addik TV")),
-        Entry(121, "Z", listOf("Z", "Z Télé", "ZTélé")),
+        Entry(121, "Z", listOf("Z", "Z Télé", "ZTélé", "Canal Z")),
         Entry(122, "Séries+", listOf("Séries+", "Série+", "Séries Plus")),
         Entry(123, "Évasion", listOf("Évasion", "Canal Évasion")),
         Entry(124, "Historia", listOf("Historia")),
@@ -78,17 +78,17 @@ object QcLineupLogic {
         Entry(138, "Témoin", listOf("Témoin")),
         Entry(140, "Prise 2", listOf("Prise 2")),
         Entry(141, "Unis", listOf("Unis", "Unis TV")),
-        Entry(143, "L'Assemblée nationale du Québec", listOf("Assemblée nationale"), loose = true),
+        Entry(143, "L'Assemblée nationale du Québec", listOf("Assemblée nationale", "Assemblée"), loose = true),
         Entry(144, "CPAC", listOf("CPAC", "CPAC Français")),
         Entry(145, "TFO", listOf("TFO")),
         Entry(147, "Savoir média", listOf("Savoir média", "Canal Savoir", "Savoir")),
-        Entry(153, "Télétoon", listOf("Télétoon", "Teletoon French")),
+        Entry(153, "Télétoon", listOf("Télétoon", "Teletoon French", "Tele Toon")),
         Entry(161, "Super Écran 1", listOf("Super Écran 1", "Super Écran")),
         Entry(162, "Super Écran 2", listOf("Super Écran 2")),
         Entry(163, "Super Écran 3", listOf("Super Écran 3")),
         Entry(164, "Super Écran 4", listOf("Super Écran 4")),
         Entry(165, "Cinépop", listOf("Cinépop")),
-        Entry(166, "Frissons TV", listOf("Frissons", "Frissons TV")),
+        Entry(166, "Frissons TV", listOf("Frissons", "Frissons TV", "Frisson")),
         Entry(168, "Natyf TV", listOf("Natyf", "Natyf TV")),
         // English Canadian networks (Bell Fibe 201–205)
         Entry(201, "CTV", listOf("CTV"), calls = mapOf("cfcf" to REGION_MONTREAL)),
@@ -110,7 +110,7 @@ object QcLineupLogic {
     private val NOISE = setOf(
         "hd", "fhd", "uhd", "sd", "hq", "lq", "4k", "8k", "hdr", "hevc", "h264", "h265", "x264", "x265",
         "720p", "1080p", "1080i", "2160p", "25fps", "30fps", "50fps", "60fps", "fps", "raw", "backup", "bkp", "vip",
-        "low", "bit", "lowbit", "web", "geo", "feed", "live", "direct", "east", "est", "ouest", "west",
+        "low", "bit", "lowbit", "web", "geo", "feed", "live", "direct", "east", "est", "ouest", "west", "bk",
         "ca", "can", "canada", "canadian", "qc", "fr", "fra", "french", "francais", "en", "eng", "english", "us", "usa"
     )
 
@@ -123,7 +123,16 @@ object QcLineupLogic {
         "trois" to REGION_OTHER, "rivieres" to REGION_OTHER, "mauricie" to REGION_OTHER,
         "rimouski" to REGION_OTHER, "riviere" to REGION_OTHER, "loup" to REGION_OTHER,
         "carleton" to REGION_OTHER, "abitibi" to REGION_OTHER, "rouyn" to REGION_OTHER, "noranda" to REGION_OTHER,
-        "gaspesie" to REGION_OTHER, "matane" to REGION_OTHER, "sept" to REGION_OTHER, "iles" to REGION_OTHER
+        "gaspesie" to REGION_OTHER, "matane" to REGION_OTHER, "sept" to REGION_OTHER, "iles" to REGION_OTHER,
+        "hull" to REGION_OUTAOUAIS,
+        "toronto" to REGION_OTHER, "vancouver" to REGION_OTHER, "calgary" to REGION_OTHER, "edmonton" to REGION_OTHER,
+        "winnipeg" to REGION_OTHER, "halifax" to REGION_OTHER, "regina" to REGION_OTHER, "saskatoon" to REGION_OTHER,
+        "saskatchewan" to REGION_OTHER, "victoria" to REGION_OTHER, "hamilton" to REGION_OTHER, "london" to REGION_OTHER,
+        "maritimes" to REGION_OTHER, "atlantic" to REGION_OTHER, "bc" to REGION_OTHER, "lethbridge" to REGION_OTHER,
+        "windsor" to REGION_OTHER, "moncton" to REGION_OTHER, "fredericton" to REGION_OTHER, "charlottetown" to REGION_OTHER,
+        "yellowknife" to REGION_OTHER, "acadie" to REGION_OTHER, "alberta" to REGION_OTHER, "manitoba" to REGION_OTHER,
+        "yukon" to REGION_OTHER, "kitchener" to REGION_OTHER, "barrie" to REGION_OTHER, "sudbury" to REGION_OTHER,
+        "timmins" to REGION_OTHER, "kingston" to REGION_OTHER, "peterborough" to REGION_OTHER
     )
 
     private val FILLERS = setOf("du", "de", "des", "la", "le")

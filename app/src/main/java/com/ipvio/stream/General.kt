@@ -24,6 +24,14 @@ object General {
     /** Resume the last watched movie / series at start at the remembered position. */
     var resumeVod by mutableStateOf(false)
     var confirmExit by mutableStateOf(true)
+    /** #95: keep the screen awake while the app is open, not only during playback (default off = as before). */
+    var keepAwakeBrowse by mutableStateOf(false)
+    /** Detail page: the trailer starts behind the header after 2 s, like Prime Video (default on). */
+    var trailerPreview by mutableStateOf(true)
+    /** Home screen: the trailer of the selected title plays behind the big picture (default off). */
+    var trailerHome by mutableStateOf(true)
+    /** T-106: home screen "Classic" (the big preview as before T-103 / T-104); default: the new big preview. */
+    var homeClassic by mutableStateOf(false)
     /** W-002: "Movies" / "Series" in the sidebar open the categories screen right away instead of their home page. */
     var vodCats by mutableStateOf(false)
     /** Live TV: show the quality variants of one channel (8K/4K/FHD/HD/SD) as a single row. */
@@ -32,6 +40,10 @@ object General {
     var channelRowSize by mutableIntStateOf(1)
     /** T-026: Live TV lists start with the Québec and Canadian channels in Bell Fibe order (see [QcLineupLogic]). */
     var qcOrder by mutableStateOf(true)
+    /** T-039: keep only the best copy of every live channel (no SD copy when an HD one exists). */
+    var liveDedup by mutableStateOf(true)
+    /** Raised on every [setLiveDedup] call, so the playlist store recomputes its shown list. */
+    var liveDedupVersion by mutableIntStateOf(0)
     /** T-026: region whose local stations come first (QcLineupLogic.REGION_*), default Québec City. */
     var qcRegion by mutableIntStateOf(QcLineupLogic.REGION_QUEBEC)
     /** Playlist refresh: 0 = at every start, 1 = every X hours, 2 = daily, 3 = weekly, 4 = by hand only */
@@ -130,10 +142,17 @@ object General {
         resumeLive = p.getBoolean("resume_live", false)
         resumeVod = p.getBoolean("resume_vod", false)
         confirmExit = p.getBoolean("confirm_exit", true)
+        keepAwakeBrowse = p.getBoolean("keep_awake_browse", false)
+        trailerPreview = p.getBoolean("trailer_preview", true)
+        // T-103: on unless switched off (before: off unless switched on). A stored choice stays; "Weak device" has no
+        // big preview at all, so no trailer there either
+        trailerHome = p.getBoolean("trailer_home", true)
+        homeClassic = p.getBoolean("home_classic", false)
         vodCats = p.getBoolean("vod_cats", false)
         bundleLive = p.getBoolean("bundle_live", true)
         channelRowSize = p.getInt("channel_row_size", 1).coerceIn(0, 2)
         qcOrder = p.getBoolean("qc_order", true)
+        liveDedup = p.getBoolean("live_dedup", true)
         qcRegion = p.getInt("qc_region", QcLineupLogic.REGION_QUEBEC).coerceIn(0, QcLineupLogic.PREFERRED_REGIONS.lastIndex)
         // Users who never chose a mode get "daily": the first start still loads the list once (lastRefresh = 0),
         // later starts use the cache. Before 1.4 the default was "at every start", which re-downloaded the whole line each time.
@@ -182,9 +201,14 @@ object General {
     fun setBundleLive(c: Context, v: Boolean) { bundleLive = v; prefs(c).edit().putBoolean("bundle_live", v).apply() }
     fun setChannelRowSize(c: Context, v: Int) { channelRowSize = v.coerceIn(0, 2); prefs(c).edit().putInt("channel_row_size", channelRowSize).apply() }
     fun setQcOrder(c: Context, v: Boolean) { qcOrder = v; prefs(c).edit().putBoolean("qc_order", v).apply() }
+    fun setLiveDedup(c: Context, v: Boolean) { liveDedup = v; liveDedupVersion++; prefs(c).edit().putBoolean("live_dedup", v).apply() }
     fun setQcRegion(c: Context, v: Int) { qcRegion = v.coerceIn(0, QcLineupLogic.PREFERRED_REGIONS.lastIndex); prefs(c).edit().putInt("qc_region", qcRegion).apply() }
     fun setVodCats(c: Context, v: Boolean) { vodCats = v; prefs(c).edit().putBoolean("vod_cats", v).apply() }
     fun setConfirmExit(c: Context, v: Boolean) { confirmExit = v; prefs(c).edit().putBoolean("confirm_exit", v).apply() }
+    fun setKeepAwakeBrowse(c: Context, v: Boolean) { keepAwakeBrowse = v; prefs(c).edit().putBoolean("keep_awake_browse", v).apply() }
+    fun setTrailerPreview(c: Context, v: Boolean) { trailerPreview = v; prefs(c).edit().putBoolean("trailer_preview", v).apply() }
+    fun setTrailerHome(c: Context, v: Boolean) { trailerHome = v; prefs(c).edit().putBoolean("trailer_home", v).apply() }
+    fun setHomeClassic(c: Context, v: Boolean) { homeClassic = v; prefs(c).edit().putBoolean("home_classic", v).apply() }
     fun setPlan(c: Context, mode: Int = refreshMode, interval: Int = refreshInterval, hour: Int = refreshHour, minute: Int = refreshMinute, dow: Int = refreshDow) {
         refreshMode = mode.coerceIn(0, 4); refreshInterval = interval.coerceIn(1, 168)
         refreshHour = hour.coerceIn(0, 23); refreshMinute = minute.coerceIn(0, 59); refreshDow = dow.coerceIn(1, 7)

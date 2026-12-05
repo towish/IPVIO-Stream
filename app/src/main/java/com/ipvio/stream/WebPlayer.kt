@@ -117,8 +117,15 @@ private class WebPlayerView(ctx: Context) : FrameLayout(ctx) {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val u = request.url?.toString().orEmpty()
-                // Only web pages may load; app deep links and store redirects are dropped
-                return !(u.startsWith("https://") || u.startsWith("http://"))
+                // T-040: only web pages may load; app deep links, store redirects and ad hosts are
+                // dropped, and once the stream is captured the page is locked to its own site, so
+                // a late ad redirect cannot navigate away and kill the running stream.
+                return WebAdBlock.navBlocked(view.url, u, bestUrl != null)
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                // T-040: pop-ups and blank-target click hijacks are switched off in the page itself
+                view.evaluateJavascript(WebAdBlock.ANTI_POPUP_JS, null)
             }
 
             // Extraction: watch the page's own requests for the stream it mints
@@ -127,6 +134,10 @@ private class WebPlayerView(ctx: Context) : FrameLayout(ctx) {
             // The request itself is never intercepted — the web player keeps playing.
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url?.toString().orEmpty()
+                // T-040: ad and tracker requests get an empty answer and never load at all
+                if (WebAdBlock.blocked(u)) {
+                    return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                }
                 if (WebExtract.isStream(u)) {
                     val next = WebExtract.better(bestUrl, u)
                     if (next != bestUrl) {
@@ -192,7 +203,14 @@ private class WebPlayerView(ctx: Context) : FrameLayout(ctx) {
         addView(cursor, LayoutParams(cursorSize, cursorSize))
     }
 
-    /** Extraction found a stream: show the pill that switches to the native player. */
+    // T-040: once a found stream stays the best one for a few seconds, the player switches to
+    // the native player on its own (no ads there, and the stream can no longer be hijacked).
+    // Any key press cancels the pending switch: the user is driving the page and stays in charge.
+    private val autoNative = Runnable {
+        pendingNative?.let { f -> WebExtract.put(f); onNative?.invoke(f) }
+    }
+
+    /** Extraction found a stream: show the pill and arm the automatic switch to the native player. */
     fun offerNative(f: WebExtract.Found) {
         pendingNative = f
         val host = runCatching { java.net.URI(f.url).host }.getOrNull()
@@ -200,10 +218,14 @@ private class WebPlayerView(ctx: Context) : FrameLayout(ctx) {
         pill.visibility = View.VISIBLE
         pill.bringToFront()
         cursor.bringToFront()
+        mainHandler.removeCallbacks(autoNative)
+        mainHandler.postDelayed(autoNative, 4000)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
+            mainHandler.removeCallbacks(autoNative) // T-040: the user is driving; no automatic switch
+
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { moveCursor(-1f, 0f, event.repeatCount); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { moveCursor(1f, 0f, event.repeatCount); return true }

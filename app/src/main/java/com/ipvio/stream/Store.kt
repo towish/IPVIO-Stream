@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -38,13 +37,17 @@ object SubStyle {
     val EDGES = listOf("Kein", "Schatten", "Kontur")
 }
 
-val MENU_LABELS = listOf("Home", "Filme", "Serien", "Live TV", "Suche", "Einstellungen", "EPG", "Favoriten", "Meine Liste", "Verlauf", "Sport")
+val MENU_LABELS = listOf("Home", "Filme", "Serien", "Live TV", "Suche", "Einstellungen", "EPG", "Favoriten", "Meine Liste", "Verlauf", "Sport", "Downloads")
 
 object AppSettings {
     var ipvioFilter by mutableStateOf(false)
+    /** #151: Xtream series that a provider lists season by season are shown as one series. Off by default (it changes the series id). */
+    var mergeSeasons by mutableStateOf(false)
     var gridCols by mutableIntStateOf(4)
     var gridRows by mutableIntStateOf(3)
     var cardW by mutableIntStateOf(150)
+    /** Sort every list opens with: -1 = as before (per tab), otherwise an index from [SORTS]. */
+    var browseSort by mutableIntStateOf(-1)
     var subSize by mutableIntStateOf(1)
     var subColor by mutableIntStateOf(0)
     var subBg by mutableIntStateOf(1)
@@ -81,6 +84,8 @@ object AppSettings {
     /** Buffer: 0 Automatic (learns on stutter), 1 Normal, 2 Large, 3 Very large. [bufferLearned] = level 0..2 learned by the automatic mode. */
     var bufferMode by mutableIntStateOf(0)
     var bufferLearned by mutableIntStateOf(0)
+    /** T-069e: clean playbacks in a row since the last stutter (the automatic mode steps down after [BufferLogic.RELAX_AFTER]). */
+    private var bufferClean = 0
     var clockPos by mutableIntStateOf(0)
     var clockOpacity by mutableIntStateOf(70)
     var clockSize by mutableIntStateOf(1)
@@ -93,9 +98,18 @@ object AppSettings {
         val p = prefs(c)
         // Default: provider categories; automatic genres only if chosen (setting or view "Categories")
         ipvioFilter = p.getBoolean("ipvio_filter", false)
+        // #151: "Combine seasons" is on for new installs only. Users with a saved playlist keep off (their series ids stay).
+        // The first start decides and stores the value once, so it does not change when a playlist is added later.
+        if (!p.contains("merge_seasons")) {
+            val old = c.getSharedPreferences("ipvio", Context.MODE_PRIVATE)
+            val existingUser = old.contains("lists_enc") || old.contains("lists")
+            p.edit().putBoolean("merge_seasons", !existingUser).apply()
+        }
+        mergeSeasons = p.getBoolean("merge_seasons", false)
         gridCols = p.getInt("grid_cols", 6).coerceIn(3, 10)
         gridRows = p.getInt("grid_rows", 3).coerceIn(2, 8)
         cardW = p.getInt("card_w", 150).coerceIn(110, 220)
+        browseSort = p.getInt("browse_sort", -1).coerceIn(-1, SORTS.lastIndex)
         subSize = p.getInt("sub_size", 1).coerceIn(0, SubStyle.SIZES.lastIndex)
         subColor = p.getInt("sub_color", 0).coerceIn(0, SubStyle.COLORS.lastIndex)
         subBg = p.getInt("sub_bg", 1).coerceIn(0, SubStyle.BGS.lastIndex)
@@ -122,6 +136,7 @@ object AppSettings {
         clockBgOpacity = p.getInt("clock_bg_op", 40).coerceIn(10, 100)
         bufferMode = p.getInt("buf_mode", 0).coerceIn(0, 3)
         bufferLearned = p.getInt("buf_learned", 0).coerceIn(0, 2)
+        bufferClean = p.getInt("buf_clean", 0).coerceAtLeast(0)
         clockPos = p.getInt("clock_pos", 0).coerceIn(0, 3)
         clockOpacity = p.getInt("clock_opacity", 70).coerceIn(20, 100)
         clockSize = p.getInt("clock_size", 1).coerceIn(0, 2)
@@ -171,7 +186,7 @@ object AppSettings {
         Look.custom = p.getInt("look_custom", Look.BRAND_GREEN) and 0xFFFFFF
         Look.custom2 = p.getInt("look_custom2", -1).let { if (it < 0) -1 else it and 0xFFFFFF }
         Look.bgIdx = p.getInt("look_bg", Look.DEFAULT_BG).coerceIn(0, Look.BGS.lastIndex)
-        Look.motion = p.getInt("look_motion", 2).coerceIn(0, 2)
+        Look.motionChoice = p.getInt("look_motion", 2).coerceIn(0, 2)
         Look.uiScale = p.getInt("look_scale", Look.DEFAULT_SCALE).coerceIn(0, Look.SCALES.lastIndex)
     }
 
@@ -181,10 +196,10 @@ object AppSettings {
         Look.custom = custom and 0xFFFFFF
         Look.custom2 = if (custom2 < 0) -1 else custom2 and 0xFFFFFF
         Look.bgIdx = bg.coerceIn(0, Look.BGS.lastIndex)
-        Look.motion = motion.coerceIn(0, 2)
+        Look.motionChoice = motion.coerceIn(0, 2)
         Look.uiScale = scale.coerceIn(0, Look.SCALES.lastIndex)
         prefs(c).edit().putInt("look_accent", Look.accentIdx).putInt("look_custom", Look.custom).putInt("look_custom2", Look.custom2).putInt("look_bg", Look.bgIdx).putInt("look_ver", 6)
-            .putInt("look_motion", Look.motion).putInt("look_scale", Look.uiScale).apply()
+            .putInt("look_motion", Look.motionChoice).putInt("look_scale", Look.uiScale).apply()
     }
 
     fun setTz(c: Context, mode: Int) {
@@ -220,6 +235,11 @@ object AppSettings {
         keys.forEach { e.remove(it) }
         e.apply()
         init(c)
+    }
+
+    fun setMergeSeasons(c: Context, v: Boolean) {
+        mergeSeasons = v
+        prefs(c).edit().putBoolean("merge_seasons", v).apply()
     }
 
     fun set(c: Context, v: Boolean) {
@@ -258,16 +278,25 @@ object AppSettings {
 
     /** Changing the mode resets the learned level. */
     fun setBufferMode(c: Context, mode: Int) {
-        bufferMode = mode.coerceIn(0, 3); bufferLearned = 0
-        prefs(c).edit().putInt("buf_mode", bufferMode).putInt("buf_learned", 0).apply()
+        bufferMode = mode.coerceIn(0, 3); bufferLearned = 0; bufferClean = 0
+        prefs(c).edit().putInt("buf_mode", bufferMode).putInt("buf_learned", 0).putInt("buf_clean", 0).apply()
+    }
+
+    /** T-069e: a playback ended; [clean] = ran long enough without stutter. Clean ones in a row lower the learned level again. */
+    fun bufferPlayback(c: Context, clean: Boolean) {
+        val r = BufferLogic.afterPlayback(bufferMode, bufferLearned, bufferClean, clean)
+        if (r[0] == bufferLearned && r[1] == bufferClean) return
+        bufferLearned = r[0]; bufferClean = r[1]
+        prefs(c).edit().putInt("buf_learned", r[0]).putInt("buf_clean", r[1]).apply()
     }
 
     /** The automatic mode noticed stutter: next playback with a larger buffer. */
     fun learnBuffer(c: Context) {
         val n = BufferLogic.bump(bufferMode, bufferLearned)
-        if (n == bufferLearned) return
-        bufferLearned = n
-        prefs(c).edit().putInt("buf_learned", n).apply()
+        // T-069e: stutter starts the count of clean playbacks again
+        if (n == bufferLearned) { if (bufferClean != 0) { bufferClean = 0; prefs(c).edit().putInt("buf_clean", 0).apply() }; return }
+        bufferLearned = n; bufferClean = 0
+        prefs(c).edit().putInt("buf_learned", n).putInt("buf_clean", 0).apply()
     }
 
     fun setAutoFps(c: Context, on: Boolean) {
@@ -289,6 +318,12 @@ object AppSettings {
     fun setCardW(c: Context, w: Int) {
         cardW = w.coerceIn(110, 220)
         prefs(c).edit().putInt("card_w", cardW).apply()
+    }
+
+    /** 0..8 = fixed default sort for all lists, -1 = each list keeps its own (as before). */
+    fun setBrowseSort(c: Context, i: Int) {
+        browseSort = i.coerceIn(-1, SORTS.lastIndex)
+        prefs(c).edit().putInt("browse_sort", browseSort).apply()
     }
 
     fun setSub(c: Context, size: Int, color: Int, bg: Int, edge: Int) {
@@ -384,6 +419,14 @@ object Library {
         if (!watch.remove(id)) watch.add(0, id)
         prefs(c).edit().putString("watch", watch.joinToString("\n")).apply()
     }
+
+    /** Reads the lists again after the live sync (W-010b) has written merged data into the file. Main thread. */
+    fun reload(c: Context) {
+        val f = (prefs(c).getString("favs", "") ?: "").split("\n").filter { it.isNotBlank() }
+        val w = (prefs(c).getString("watch", "") ?: "").split("\n").filter { it.isNotBlank() }
+        if (f != favs.toList()) { favs.clear(); favs.addAll(f) }
+        if (w != watch.toList()) { watch.clear(); watch.addAll(w) }
+    }
 }
 
 object QualityStore {
@@ -414,6 +457,7 @@ object History {
     }
 
     fun add(c: Context, id: String) {
+        if (PrivateCats.isPrivateId(id)) return   // private categories are never recorded (T-028)
         ids.remove(id)
         ids.add(0, id)
         while (ids.size > 80) ids.removeAt(ids.lastIndex)
@@ -423,6 +467,19 @@ object History {
     /** Removes a single title from "Recently watched". */
     fun remove(c: Context, id: String) {
         if (!ids.remove(id)) return
+        prefs(c).edit().putString("ids", ids.joinToString("\n")).apply()
+    }
+
+    /** Reads the list again after the live sync (W-010b). Main thread. */
+    fun reload(c: Context) {
+        val l = (prefs(c).getString("ids", "") ?: "").split("\n").filter { it.isNotBlank() }
+        if (l != ids.toList()) { ids.clear(); ids.addAll(l) }
+    }
+
+    /** Removes several titles at once (a category was made private). */
+    fun removeAll(c: Context, remove: Set<String>) {
+        init(c)
+        if (!ids.removeAll { it in remove }) return
         prefs(c).edit().putString("ids", ids.joinToString("\n")).apply()
     }
 }
@@ -455,6 +512,15 @@ object ResumeLog {
         return if (i < 0) Lang.tr(line) else line.substring(0, i) + "  " + Lang.tr(line.substring(i + 2))
     }
 
+    /** Drops lines about these titles (a category was made private). Lines name a title by "#" + the last 4 id characters. */
+    fun removeFor(c: Context, ids: Set<String>) {
+        init(c)
+        val tails = ids.mapTo(HashSet()) { it.takeLast(4) }
+        if (lines.removeAll { l -> TAIL_RE.findAll(l).any { it.groupValues[1] in tails } })
+            prefs(c).edit().putString("l", lines.joinToString("\n")).apply()
+    }
+    private val TAIL_RE = Regex("#([^\\s:]{1,4})")
+
     fun add(c: Context, msg: String) {
         init(c)
         val t = java.text.SimpleDateFormat("dd.MM. HH:mm:ss", java.util.Locale.US).format(java.util.Date())
@@ -470,16 +536,28 @@ object WatchStore {
 
     fun init(c: Context) {
         if (entries.isNotEmpty()) return
-        val s = prefs(c).getString("e", null) ?: return
+        entries.addAll(read(c))
+    }
+
+    private fun read(c: Context): List<Entry> {
+        val s = prefs(c).getString("e", null) ?: return emptyList()
+        val out = ArrayList<Entry>()
         try {
             val a = JSONArray(s)
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
-                entries.add(Entry(o.getString("i"), o.getString("t"), o.getString("u"), o.getLong("p"), o.getLong("d"), o.getLong("ts"),
+                out.add(Entry(o.getString("i"), o.getString("t"), o.getString("u"), o.getLong("p"), o.getLong("d"), o.getLong("ts"),
                     o.optInt("s"), o.optInt("e"), o.optBoolean("n")))
             }
         } catch (e: Exception) {
         }
+        return out
+    }
+
+    /** Reads the entries again after the live sync (W-010b). Main thread. */
+    fun reload(c: Context) {
+        val l = read(c)
+        if (l != entries.toList()) { entries.clear(); entries.addAll(l) }
     }
 
     /**
@@ -487,6 +565,7 @@ object WatchStore {
      * Under 30 seconds nothing changes – a short peek does not delete an old resume point.
      */
     fun save(c: Context, e: Entry, next: Entry? = null) {
+        if (PrivateCats.isPrivateId(e.itemId)) return   // private categories: no resume point, no log line (T-028)
         val fin = ResumeLogic.finished(e.pos, e.dur)
         val old = entries.firstOrNull { it.itemId == e.itemId }
         val what = e.title.take(40) + " #" + e.itemId.takeLast(4) + " " + (e.pos / 1000) + "s/" + (e.dur / 1000) + "s"
@@ -506,6 +585,12 @@ object WatchStore {
     /** Remove from "Continue watching" (menu key on the card). */
     fun remove(c: Context, itemId: String) {
         if (entries.removeAll { it.itemId == itemId }) persist(c)
+    }
+
+    /** Removes several titles at once (a category was made private). */
+    fun removeAll(c: Context, ids: Set<String>) {
+        init(c)
+        if (entries.removeAll { it.itemId in ids }) persist(c)
     }
 
     private fun persist(c: Context) {
@@ -550,7 +635,7 @@ object EpProgress {
 
     @Synchronized
     fun put(c: Context, seriesId: String, season: Int, ep: Int, posMs: Long, durMs: Long) {
-        if (durMs <= 0) return
+        if (durMs <= 0 || PrivateCats.isPrivateId(seriesId)) return
         val m = load(c, seriesId)
         val v = ResumeLogic.EpPos((posMs / 1000).toInt(), (durMs / 1000).toInt())
         val k = ResumeLogic.key(season, ep)
@@ -560,6 +645,29 @@ object EpProgress {
         if (old == v) return
         m[k] = v
         store(c, seriesId, m)
+    }
+
+    /** Number of titles in the progress store (T-031 Trakt sync: new marks only fill free places). */
+    @Synchronized
+    fun count(c: Context): Int = prefs(c).all.size
+
+    /** Size of the progress store: beyond it the oldest titles are forgotten. */
+    fun capacity(): Int = MAX_SERIES
+
+    /**
+     * T-031 Trakt sync: marks [keys] as watched where the title has no progress for them yet. Existing entries (also an
+     * episode the user is in the middle of) are never changed, and a title is only added when the store has room, so no
+     * other title is forgotten for it.
+     */
+    @Synchronized
+    fun addWatched(c: Context, seriesId: String, keys: Collection<Long>) {
+        if (PrivateCats.isPrivateId(seriesId)) return
+        val known = prefs(c).contains(seriesId)
+        if (!known && prefs(c).all.size >= MAX_SERIES) return
+        val m = load(c, seriesId)
+        var changed = false
+        for (k in keys) if (!m.containsKey(k)) { m[k] = ResumeLogic.EpPos(MARK_SECONDS, MARK_SECONDS); changed = true }
+        if (changed) store(c, seriesId, m)
     }
 
     /** Length (seconds) of the placeholder progress that marks an episode as watched by hand. */
@@ -597,6 +705,12 @@ object EpProgress {
     fun clear(c: Context) {
         cache.clear()
         prefs(c).edit().clear().apply()
+    }
+
+    /** Forgets the cached series after the live sync (W-010b) has written merged progress into the file. */
+    @Synchronized
+    fun reload() {
+        cache.clear()
     }
 }
 
@@ -640,7 +754,8 @@ object Classifier {
     var running by mutableStateOf(false)
     var phase by mutableStateOf("Metadaten")
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // T-093: background priority (the detection runs for minutes on large lists; the screens come first)
+    private val scope = CoroutineScope(SupervisorJob() + BgWork.io + BgWork.guard)
     private var job: Job? = null
 
     /**
@@ -669,17 +784,23 @@ object Classifier {
             total = items.size
             progress = items.size - todo.size
             if (todo.isNotEmpty()) version++   // nothing new: no home rebuild
+            // T-096: fewer requests at once and a longer pause on weak devices; the version still steps about every 96 titles
+            val light = DevicePerf.profile.reduceVisuals || DevicePerf.profile.genreDelayMs >= DevicePerfLogic.GENRE_DELAY_LIGHT_MS
+            val batch = CalmLogic.genreBatch(light)
+            val step = CalmLogic.batchesPerStep(batch)
             var n = 0
-            for (chunk in todo.chunked(12)) {
+            for (chunk in todo.chunked(batch)) {
                 if (lowMemory()) { MetaRepo.trim(); if (lowMemory()) { version++; return } }
                 coroutineScope { chunk.map { async { MetaRepo.basic(ctx, it) } }.awaitAll() }
                 progress += chunk.size
                 n++
-                if (n % 8 == 0) version++
+                if (n % step == 0) version++
                 // Gentle on weak boxes: short pause between batches, and none at all while something plays
-                kotlinx.coroutines.delay(150)
+                kotlinx.coroutines.delay(CalmLogic.genrePauseMs(light))
                 while (AppNav.playing) kotlinx.coroutines.delay(2000)
-                if (n % 200 == 0) MetaRepo.saveIndex(ctx)
+                // T-096: no requests while the viewer presses keys (at most 30 s per batch)
+                Calm.await(CalmLogic.QUIET_MS, CalmLogic.PAUSE_MAX_MS)
+                if (n % (200 * 12 / batch) == 0) MetaRepo.saveIndex(ctx)
             }
             if (todo.isNotEmpty()) { version++; MetaRepo.saveIndex(ctx) }
             phase = "Länder"
@@ -687,15 +808,16 @@ object Classifier {
             total = need.size
             progress = 0
             n = 0
-            for (chunk in need.chunked(12)) {
+            for (chunk in need.chunked(batch)) {
                 if (lowMemory()) { MetaRepo.trim(); if (lowMemory()) { version++; return } }
                 coroutineScope { chunk.map { async { MetaRepo.fillCountry(ctx, it) } }.awaitAll() }
                 progress += chunk.size
                 n++
-                if (n % 8 == 0) version++
-                kotlinx.coroutines.delay(150)
+                if (n % step == 0) version++
+                kotlinx.coroutines.delay(CalmLogic.genrePauseMs(light))
                 while (AppNav.playing) kotlinx.coroutines.delay(2000)
-                if (n % 100 == 0) MetaRepo.saveIndex(ctx)
+                Calm.await(CalmLogic.QUIET_MS, CalmLogic.PAUSE_MAX_MS)   // T-096
+                if (n % (100 * 12 / batch) == 0) MetaRepo.saveIndex(ctx)
             }
             if (need.isNotEmpty()) version++
         } finally {

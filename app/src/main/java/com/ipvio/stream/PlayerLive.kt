@@ -154,6 +154,13 @@ fun LiveBanner(item: Item?, title: String, number: Int, epg: List<EpgEntry>, mod
     }
 }
 
+/** T-069: channels by id and by category of the last channel list opened in the player; emptied by [ScreenCaches]. */
+internal object ChannelOverlayCache {
+    val byId = LastResults<Map<String, Item>>(max = 1)
+    val groups = LastResults<Map<String, List<Item>>>(max = 1)
+    fun clear() { byId.clear(); groups.clear() }
+}
+
 /**
  * Channel list (Left in the live player): optional category column, channel column and on the right an info bar at the
  * bottom of the picture.

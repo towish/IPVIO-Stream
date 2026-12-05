@@ -119,6 +119,9 @@ fun cardGrid(contentW: Dp, size: Int = General.cardSize, perRow: Int = 0): CardG
 /** Landscape image from TMDB in a suitable size for cards (w780 instead of w1280). */
 fun cardBackdrop(url: String): String = url.replace("/t/p/w1280/", "/t/p/w780/")
 
+/** T-070: landscape image of a small card (landscape card, tile): w780, with "Weak device" w300. Large pictures use [cardBackdrop]. */
+fun smallBackdrop(url: String): String = DevicePerfLogic.smallBackdrop(url, DevicePerf.profile.smallImages)
+
 /** "2016 | Abenteuer | 1h 47min | ★ 7.6" as in the design draft. */
 @Composable
 fun HeroMetaLine(item: Item, m: Meta?, dots: Boolean = false) {
@@ -129,6 +132,7 @@ fun HeroMetaLine(item: Item, m: Meta?, dots: Boolean = false) {
     if (!dots) m?.genres?.firstOrNull()?.let { parts.add(it to true) }
     if (item.kind == Kind.SERIES) parts.add(seriesCountText(item) to false)
     else m?.runtime?.takeIf { it > 0 }?.let { parts.add((if (it >= 60) "${it / 60}h ${it % 60}min" else "$it min") to true) }
+    m?.age?.let { parts.add(it to true) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dpx(14))) {
         parts.forEachIndexed { i, (p, raw) ->
             if (i > 0) {
@@ -359,7 +363,7 @@ private fun QuickTileCard(t: QuickTile, modifier: Modifier) {
             .clickable(onClick = t.onClick)
     ) {
         // Motif on the right (drawn, matching the area), softly blended into the gradient
-        if (t.image != null) AsyncImage(cardBackdrop(t.image), null, Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.72f), contentScale = ContentScale.Crop)
+        if (t.image != null) AsyncImage(smallBackdrop(t.image), null, Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.72f), contentScale = ContentScale.Crop)
         else if (t.logos.isNotEmpty()) Row(
             Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = dpx(46)),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dpx(8))
@@ -458,7 +462,8 @@ fun ChannelNowCard(item: Item, modifier: Modifier, onClick: () -> Unit) {
         modifier.height(dpx(110)).graphicsLayer { scaleX = s; scaleY = s }.focusGlow(f, shape).clip(shape)
             .background(if (f) Color(0xFF1E1E24) else CardBg)
             .border(if (f) 2.dp else 1.dp, border, shape)
-            .onFocusChanged { f = it.isFocused }
+            // T-104: marks the big preview like the title cards (channel info and a muted preview)
+            .billboardFocus(item) { f = it }
             .trackFocus()
             .favKeys { Library.toggleFav(ctx, item.id) }
             .clickable(onClick = onClick)
@@ -466,7 +471,15 @@ fun ChannelNowCard(item: Item, modifier: Modifier, onClick: () -> Unit) {
     ) {
         // Logo left, all texts left-aligned to its right: channel, what is on now, start and end time
         Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
-            Box(Modifier.size(dpx(58)), contentAlignment = Alignment.Center) {
+            // T-105: the last picture seen of the channel (16:9, LIVE badge); without one the logo as before
+            // T-106: the classic home keeps the logo
+            val still = remember(item.id, LiveStills.version, General.homeClassic) { if (General.homeClassic) null else LiveStills.model(ctx, item) }
+            if (still != null) Box(Modifier.width(dpx(104)).height(dpx(58)).clip(RoundedCornerShape(dpx(6))).background(Color.Black)) {
+                AsyncImage(still, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Text(raw = true, text = "LIVE", color = Color.White, fontSize = spx(10), fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(dpx(4)).clip(RoundedCornerShape(dpx(3))).background(Color(0xFFE11D48)).padding(horizontal = dpx(5), vertical = dpx(1)))
+                if (Library.isFav(item.id)) AppIcon(AIcon.Star, DS.Gold, Modifier.align(Alignment.TopEnd).padding(dpx(3)), dpx(14))
+            } else Box(Modifier.size(dpx(58)), contentAlignment = Alignment.Center) {
                 if (item.logo != null) AsyncImage(item.logo, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 else Text(raw = true, text = remember(item.title) { ChannelMenuLogic.monogram(item.title) }, color = Color.White, fontSize = spx(22), fontWeight = FontWeight.ExtraBold)
                 if (Library.isFav(item.id)) AppIcon(AIcon.Star, DS.Gold, Modifier.align(Alignment.TopEnd), dpx(14))
@@ -607,7 +620,7 @@ fun LandscapeCard(item: Item, modifier: Modifier, reorder: List<Item>? = null, o
     val shape = RoundedCornerShape(dpx(8))
     val rowF = LocalRowFocus.current
     val dimA by animateFloatAsState(if (rowF && !f) 0.5f else 1f, tween(if (Look.motion == 0) 0 else 320), label = "dim")
-    val img = m?.backdrop?.let { cardBackdrop(it) } ?: m?.poster?.let { cardPoster(it) } ?: item.logo
+    val img = m?.backdrop?.let { smallBackdrop(it) } ?: m?.poster?.let { cardPoster(it) } ?: item.logo
     Box(
         modifier.then(reorderMod).aspectRatio(1.3f).graphicsLayer { scaleX = s; scaleY = s }.focusGlow(f, shape).clip(shape)
             .background(Brush.linearGradient(listOf(colorFor(item).copy(alpha = .75f), Surf2)))
@@ -735,7 +748,8 @@ fun RowPosterCard(item: Item, baseW: Dp, modifier: Modifier, overlay: Int = 0, a
     // Even with animation "Off" the preview expands (then without motion, see snap below)
     // Preview style (View > Preview on highlight): info on the poster (default) or wide scene image
     val wide = General.previewStyle == 1
-    val canOpen = expand && (if (wide) m?.backdrop != null else m != null)
+    // T-070: no preview with "Weak device"
+    val canOpen = expand && !DevicePerf.reduceVisuals && (if (wide) m?.backdrop != null else m != null)
     // View settings live preview: one card shows its highlighted state so the preview style can be judged on a real title
     val demo = ViewLive.active && ViewLive.tab == 0 && ViewLive.demoId == item.id
     val fx = f || demo
