@@ -220,9 +220,9 @@ fun QuickGuide(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(
-                    Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x9E0B0E17)).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(999.dp))
+                    Modifier.clip(RoundedCornerShape(999.dp)).background(DockGlass).border(1.dp, DockGlassBorder, RoundedCornerShape(999.dp))
                         .heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally
+                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     filters.forEachIndexed { i, f -> QuickRailItem(f, i, i == active, pos < 0 && i == active) }
                 }
@@ -273,19 +273,19 @@ private fun QuickRailItem(f: QuickFilter, index: Int, selected: Boolean, focused
     val bg = when {
         focused -> Color.White
         selected -> Accent1
-        else -> Color.Transparent
+        else -> DockIdle
     }
     val tint = when {
         focused -> Color(0xFF0B0F19)
         selected -> Color.White
-        else -> Color(0xFFC5CDDC)
+        else -> Color.White
     }
-    Box(Modifier.size(42.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(DockCircle).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
         when {
-            index == 0 -> Text(raw = true, text = "∞", color = tint, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            f.translate && f.label == "Favoriten" -> PlayerIcon(PIcon.StarOn, tint, size = 19.dp)
-            f.translate && f.label == "Zuletzt gesehen" -> PlayerIcon(PIcon.Replay, tint, size = 19.dp)
-            else -> Text(raw = true, text = quickGlyph(f.label), color = tint, fontSize = 16.sp)
+            index == 0 -> Text(raw = true, text = "∞", color = tint, fontSize = DockEmoji, fontWeight = FontWeight.Bold)
+            f.translate && f.label == "Favoriten" -> PlayerIcon(PIcon.StarOn, tint, size = DockIcon)
+            f.translate && f.label == "Zuletzt gesehen" -> PlayerIcon(PIcon.Replay, tint, size = DockIcon)
+            else -> Text(raw = true, text = quickGlyph(f.label), color = tint, fontSize = DockEmoji)
         }
     }
 }

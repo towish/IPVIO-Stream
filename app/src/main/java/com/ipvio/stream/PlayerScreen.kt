@@ -1504,10 +1504,10 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                     Column(
                         Modifier.align(Alignment.CenterStart).padding(start = 28.dp)
                             .heightIn(max = 560.dp).verticalScroll(rememberScrollState())
-                            .clip(RoundedCornerShape(999.dp)).background(Color(0x8C0D101A))
-                            .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .clip(RoundedCornerShape(999.dp)).background(DockGlass)
+                            .border(1.dp, DockGlassBorder, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         // T-062 + T-114: rewind, pause and fast-forward first (fixed, ALWAYS shown — see below), then the

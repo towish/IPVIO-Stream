@@ -67,6 +67,7 @@ fun PRoundButton(
     enabled: Boolean = true,
     label: String = "",
     onLabel: (String) -> Unit = {},
+    bg: Color = PT.BtnBg,
     onClick: () -> Unit,
     content: @Composable (Color) -> Unit
 ) {
@@ -78,7 +79,7 @@ fun PRoundButton(
             .graphicsLayer { scaleX = sc; scaleY = sc }
             .size(size)
             .clip(CircleShape)
-            .background(if (f) Color.White else PT.BtnBg)
+            .background(if (f) Color.White else bg)
             .onFocusChanged { f = it.isFocused; if (it.isFocused) onLabel(label) }
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -87,7 +88,12 @@ fun PRoundButton(
     }
 }
 
-/** T-118: the OK-menu dock button — smaller than the standard round button, as in the maintainer's mockup. */
+/**
+ * The ONE round button of the three player menus (T-119, maintainer: the menus had different buttons,
+ * colors and sizes). Spec, identical in the OK dock, the quick-guide rail and the full-guide rail:
+ * circle 42 dp (see DockCircle in Ui.kt), idle fill white 10 %, icon 21 dp white; the pill behind them
+ * is DockGlass. Focus is a white circle everywhere (PRoundButton), the applied filter/category is red.
+ */
 @Composable
 fun DockButton(
     modifier: Modifier = Modifier,
@@ -97,7 +103,7 @@ fun DockButton(
     onClick: () -> Unit,
     content: @Composable (Color) -> Unit
 ) {
-    PRoundButton(modifier, size = 42.dp, enabled = enabled, label = label, onLabel = onLabel, onClick = onClick, content = content)
+    PRoundButton(modifier, size = DockCircle, enabled = enabled, label = label, onLabel = onLabel, bg = DockIdle, onClick = onClick, content = content)
 }
 
 /** Small info badge, e.g. "4K", "HEVC", "Staffel 2". */

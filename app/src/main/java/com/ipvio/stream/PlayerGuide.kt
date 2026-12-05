@@ -270,9 +270,9 @@ fun Guide(
         if (infoE != null) return@LaunchedEffect
         val item = (list + all).firstOrNull { it.id == curId } ?: return@LaunchedEffect
         val entries = EpgFull.get(item)
-        if (infoE == null && entries.isNotEmpty()) {
-            infoE = Epg.current(entries)
+        if (infoE == null) {
             infoItem = item
+            if (entries.isNotEmpty()) infoE = Epg.current(entries)
         }
     }
 
@@ -314,7 +314,7 @@ fun Guide(
                     addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
                     addRoundRect(hole)
                 }
-                drawPath(path, Bg.copy(alpha = 0.35f))
+                drawPath(path, Color(0xFF05070C).copy(alpha = 0.35f))
             }
             .padding(start = 24.dp, top = 14.dp, bottom = 10.dp, end = 24.dp)
     ) {
@@ -386,8 +386,9 @@ fun Guide(
         Row(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
             // Categories
             // T-117 (maintainer's G2 design): the categories are an icon rail in a glass pill, as in the quick guide
+            // T-119: same pill, same circles as the other two menus (DockGlass / DockCircle)
             LazyColumn(
-                Modifier.width(84.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(Color(0x9E0B0E17)).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(28.dp)).liveHoldThrottle()
+                Modifier.width(66.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(DockGlass).border(1.dp, DockGlassBorder, RoundedCornerShape(28.dp)).liveHoldThrottle()
                     // Right = into the grid of the focused category, also when its preview has not started yet
                     .onPreviewKeyEvent { ev ->
                         val h = catHover
@@ -400,7 +401,7 @@ fun Guide(
                     },
                 state = catLs,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(cats) { ci, c ->
                     GuideRailCat(c, ci == catIdx, if (ci == catIdx) Modifier.focusRequester(catReq) else Modifier,
@@ -620,27 +621,27 @@ private fun GuideRailCat(c: GuideCat, selected: Boolean, modifier: Modifier, onF
     val bg = when {
         f -> Color.White
         selected -> Accent1
-        else -> Color(0x14FFFFFF)
+        else -> DockIdle
     }
     val tint = when {
         f -> Color(0xFF0B0F19)
         selected -> Color.White
-        else -> Muted
+        else -> Color.White
     }
     Box(
-        modifier.fillMaxWidth().padding(vertical = 2.dp)
+        modifier.fillMaxWidth()
             .onFocusChanged { f = it.isFocused; if (it.isFocused) onFocus() }
             .onPreviewKeyEvent { ev -> if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) { onLeft(); true } else false }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(52.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(DockCircle).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
             // T-118: a collection shows its own emoji (as in the quick guide), not the generic list icon
             val glyph = c.name.takeWhile { !it.isLetterOrDigit() }.trim()
             when {
-                glyph.isNotEmpty() -> Text(raw = true, text = glyph, color = tint, fontSize = 20.sp)
-                c.icon != null -> AppIcon(c.icon, if (!f && !selected && c.icon == AIcon.Star) DS.Gold else tint, size = 22.dp)
-                else -> Text(raw = true, text = c.name.filter { it.isLetterOrDigit() }.take(2).uppercase(), color = tint, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                glyph.isNotEmpty() -> Text(raw = true, text = glyph, color = tint, fontSize = DockEmoji)
+                c.icon != null -> AppIcon(c.icon, tint, size = DockIcon)
+                else -> Text(raw = true, text = c.name.filter { it.isLetterOrDigit() }.take(2).uppercase(), color = tint, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -772,9 +773,18 @@ private fun GuideDetailPanel(e: EpgEntry?, ch: Item?, nowSec: Long, modifier: Mo
     ) {
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             if (e == null || ch == null) {
-                Text("TV-Guide", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                Text("Wähle eine Sendung mit den Pfeiltasten, OK schaltet auf den Sender.", color = PT.T2, fontSize = 14.sp)
-                Text("Zurück: zum Sender, dann zur Kategorie, dann schließen.", color = Muted, fontSize = 13.sp)
+                // T-119: a channel without program data shows itself, not the how-to text
+                if (ch != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ChannelLogoBadge(ch.logo, ch.title, 34.dp)
+                        Text(raw = true, text = ch.title, color = Tok.TextHi, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("Kein Programm verfügbar", color = Muted, fontSize = 14.sp)
+                } else {
+                    Text("TV-Guide", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Wähle eine Sendung mit den Pfeiltasten, OK schaltet auf den Sender.", color = PT.T2, fontSize = 14.sp)
+                    Text("Zurück: zum Sender, dann zur Kategorie, dann schließen.", color = Muted, fontSize = 13.sp)
+                }
                 return@Column
             }
             val isNow = nowSec >= e.start && nowSec < e.end
