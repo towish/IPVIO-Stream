@@ -221,8 +221,8 @@ fun QuickGuide(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(
                     Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x9E0B0E17)).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(999.dp))
-                        .heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally
+                        .heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     filters.forEachIndexed { i, f -> QuickRailItem(f, i, i == active, pos < 0 && i == active) }
                 }
@@ -280,12 +280,12 @@ private fun QuickRailItem(f: QuickFilter, index: Int, selected: Boolean, focused
         selected -> Color.White
         else -> Color(0xFFC5CDDC)
     }
-    Box(Modifier.size(54.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(42.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
         when {
-            index == 0 -> Text(raw = true, text = "∞", color = tint, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-            f.translate && f.label == "Favoriten" -> PlayerIcon(PIcon.StarOn, tint, size = 24.dp)
-            f.translate && f.label == "Zuletzt gesehen" -> PlayerIcon(PIcon.Replay, tint, size = 24.dp)
-            else -> Text(raw = true, text = quickGlyph(f.label), color = tint, fontSize = 19.sp)
+            index == 0 -> Text(raw = true, text = "∞", color = tint, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            f.translate && f.label == "Favoriten" -> PlayerIcon(PIcon.StarOn, tint, size = 19.dp)
+            f.translate && f.label == "Zuletzt gesehen" -> PlayerIcon(PIcon.Replay, tint, size = 19.dp)
+            else -> Text(raw = true, text = quickGlyph(f.label), color = tint, fontSize = 16.sp)
         }
     }
 }
@@ -352,32 +352,14 @@ private fun QuickBar(frac: Float, modifier: Modifier, track: Color = Color(0x29F
 }
 
 /**
- * T-116 preview (the bare V2 of the design round): still or live preview, the selected show's title,
- * number · channel · time, its progress and the next show — no card, no strip; Left/Right swaps the show.
+ * T-116 preview (the bare V2 of the design round): the selected show's title, number · channel · time,
+ * its progress and the next show — no card, no strip; Left/Right swaps the show.
+ * T-118 (maintainer): the still / live picture is gone — text only.
  */
 @Composable
 private fun QuickPreview(item: Item, curId: String, num: Int, strip: List<EpgEntry>, pos: Int, nowSec: Long, modifier: Modifier) {
-    val ctx = LocalContext.current
     val shown = strip.getOrNull(pos.coerceAtLeast(0))
-    // Live preview (setting, never on a weak device): only after the focus rests 1.5 s on a channel
-    var live by remember(item.id) { mutableStateOf(false) }
-    val liveAllowed = QuickGuideLogic.previewAllowed(LiveSettings.quickLive, DevicePerf.reduceVisuals, item.id, curId)
-    LaunchedEffect(item.id, liveAllowed) {
-        live = false
-        if (!liveAllowed) return@LaunchedEffect
-        delay(1500)
-        while (LiveHold.active()) delay(100)
-        live = true
-    }
-    DisposableEffect(Unit) { onDispose { LivePreviewHub.stopNow() } }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val box = Modifier.fillMaxWidth().height(168.dp).shadow(18.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1B2130))
-        Box(box, contentAlignment = Alignment.Center) {
-            val still = remember(item.id) { LiveStills.model(ctx, item) }
-            if (still != null) AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else ChannelLogoBadge(item.logo, item.title, 56.dp)
-            if (live) LivePreview(item, active = true, modifier = Modifier.fillMaxSize())
-        }
         Text(
             raw = true, text = shown?.title ?: item.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
             maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 26.sp, style = QuickShadow

@@ -264,6 +264,17 @@ fun Guide(
             p.first?.let { shiftLatest(it) }
         }
     }
+    // T-118: the detail panel opens on the current channel's running show — before, it showed the empty
+    // hint text until the first focus rest, because the focused row's entries were not loaded yet
+    LaunchedEffect(curId) {
+        if (infoE != null) return@LaunchedEffect
+        val item = (list + all).firstOrNull { it.id == curId } ?: return@LaunchedEffect
+        val entries = EpgFull.get(item)
+        if (infoE == null && entries.isNotEmpty()) {
+            infoE = Epg.current(entries)
+            infoItem = item
+        }
+    }
 
     // Back (user's wish, round 14): in the shows → to the channel of this row (whose program you are looking at);
     // in the channel column → to the chosen category; in the categories → close (Left there as well).
@@ -303,7 +314,7 @@ fun Guide(
                     addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
                     addRoundRect(hole)
                 }
-                drawPath(path, Bg.copy(alpha = 0.90f))
+                drawPath(path, Bg.copy(alpha = 0.60f))
             }
             .padding(start = 24.dp, top = 14.dp, bottom = 10.dp, end = 24.dp)
     ) {
@@ -509,10 +520,14 @@ fun Guide(
 }
 }
 
-/** Opaque colors of the show fields (no transparency, see GuideRow). T-028: a touch of blue, in line with the navy background. */
-private val BlockBase = Color(0xFF1B2130)
-private val BlockPast = Color(0xFF131722)
-private val BlockLine = Color(0xFF283044)
+/**
+ * Colors of the show fields. T-028 had them fully opaque (a widened focused field must not show its
+ * neighbours through); T-118 (maintainer's G2 redo): the focused field is an opaque white pill now, so the
+ * resting fields can be glass over the picture again, as in the design.
+ */
+private val BlockBase = Color(0xC41B2130)
+private val BlockPast = Color(0xA6131722)
+private val BlockLine = Color(0x2EFFFFFF)
 
 /** Width of the channel column of the grid (number, logo, name). */
 private val GUIDE_CELL_W = 224.dp
@@ -620,8 +635,13 @@ private fun GuideRailCat(c: GuideCat, selected: Boolean, modifier: Modifier, onF
         contentAlignment = Alignment.Center
     ) {
         Box(Modifier.size(52.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
-            if (c.icon != null) AppIcon(c.icon, if (!f && !selected && c.icon == AIcon.Star) DS.Gold else tint, size = 22.dp)
-            else Text(raw = true, text = c.name.filter { it.isLetterOrDigit() }.take(2).uppercase(), color = tint, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            // T-118: a collection shows its own emoji (as in the quick guide), not the generic list icon
+            val glyph = c.name.takeWhile { !it.isLetterOrDigit() }.trim()
+            when {
+                glyph.isNotEmpty() -> Text(raw = true, text = glyph, color = tint, fontSize = 20.sp)
+                c.icon != null -> AppIcon(c.icon, if (!f && !selected && c.icon == AIcon.Star) DS.Gold else tint, size = 22.dp)
+                else -> Text(raw = true, text = c.name.filter { it.isLetterOrDigit() }.take(2).uppercase(), color = tint, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -868,9 +888,9 @@ private fun GuideRow(
         val shape = RoundedCornerShape(DS.RadiusS)
         Row(
             Modifier.focusRequester(cellReq).width(GUIDE_CELL_W).fillMaxHeight().padding(end = 8.dp).clip(shape)
-                // T-117: the focused channel cell is a white pill, as everywhere in the new design language
-                .background(if (f) Color.White else if (current) Accent1.copy(alpha = .14f) else Color(0x12FFFFFF))
-                .border(1.dp, if (f) Color.White else if (current) Accent1.copy(alpha = .45f) else Color(0x0FFFFFFF), shape)
+                // T-117/T-118: bare cell (G2) — only the focused cell is a white pill, the rest is just the texts
+                .background(if (f) Color.White else Color.Transparent)
+                .then(if (f) Modifier.border(1.dp, Color.White, shape) else Modifier)
                 .onFocusChanged {
                     f = it.isFocused
                     if (it.isFocused) {

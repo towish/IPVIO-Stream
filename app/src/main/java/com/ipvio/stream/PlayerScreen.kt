@@ -1458,10 +1458,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                     Modifier.fillMaxWidth().height(200.dp).align(Alignment.TopCenter)
                         .background(Brush.verticalGradient(listOf(PT.ScrimTop, Color.Transparent)))
                 )
-                Box(
-                    Modifier.fillMaxWidth().height(400.dp).align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0x85000000), 1f to PT.ScrimBottom))
-                )
+                // T-118 (maintainer): no bottom fade any more — the controls float on the picture, as in the mockups
 
                 // Title (top left) – for live the info block at the bottom takes over
                 if (!cur.live) {
@@ -1509,8 +1506,8 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                             .heightIn(max = 560.dp).verticalScroll(rememberScrollState())
                             .clip(RoundedCornerShape(999.dp)).background(Color(0x8C0D101A))
                             .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 10.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         // T-062 + T-114: rewind, pause and fast-forward first (fixed, ALWAYS shown — see below), then the
@@ -1533,18 +1530,18 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                         fun firstMod(id: String): Modifier = if (id == firstBtn) Modifier.focusRequester(liveFirst) else Modifier
                         // T-114 (maintainer): the transport trio is always there. Pause works on every live stream; the
                         // jumps use the timeshift buffer first, then the catchup archive, then the player's live window.
-                        PRoundButton(firstMod("seekback"), label = "$liveStepS Sekunden zurück", onLabel = setLabel, onClick = {
+                        DockButton(firstMod("seekback"), label = "$liveStepS Sekunden zurück", onLabel = setLabel, onClick = {
                             when {
                                 canBuf -> { LiveTimeshift.seekBy(player, -step); flash = Flash(PIcon.Replay, "−$liveStepS s") }
                                 hasCatchup && cur.archive == null -> rewindLive()
                                 player.isCurrentMediaItemSeekable -> { player.seekTo((player.currentPosition - step).coerceAtLeast(0L)); flash = Flash(PIcon.Replay, "−$liveStepS s") }
                                 else -> rewindLive()
                             }
-                        }) { PlayerIcon(PIcon.Replay, it) }
-                        PRoundButton(
+                        }) { PlayerIcon(PIcon.Replay, it, size = 21.dp) }
+                        DockButton(
                             label = if (playing) "Pause" else "Abspielen", onLabel = setLabel, onClick = { togglePlay() }
-                        ) { PlayerIcon(if (playing) PIcon.Pause else PIcon.Play, it) }
-                        PRoundButton(label = "$liveStepS Sekunden vor", onLabel = setLabel, onClick = {
+                        ) { PlayerIcon(if (playing) PIcon.Pause else PIcon.Play, it, size = 21.dp) }
+                        DockButton(label = "$liveStepS Sekunden vor", onLabel = setLabel, onClick = {
                             when {
                                 canBuf -> { LiveTimeshift.seekBy(player, step); flash = Flash(PIcon.Forward, "+$liveStepS s") }
                                 player.isCurrentMediaItemSeekable && player.duration > 0 -> {
@@ -1553,9 +1550,9 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                 }
                                 else -> flash = Flash(PIcon.Play, "LIVE")
                             }
-                        }) { PlayerIcon(PIcon.Forward, it) }
+                        }) { PlayerIcon(PIcon.Forward, it, size = 21.dp) }
                         for (id in shownIds) when (id) {
-                            PlayerButtonsLogic.BACKLIVE -> PRoundButton(firstMod(id), label = "Zurück zu Live", onLabel = setLabel, onClick = {
+                            PlayerButtonsLogic.BACKLIVE -> DockButton(firstMod(id), label = "Zurück zu Live", onLabel = setLabel, onClick = {
                                 if (LiveTimeshift.active) LiveTimeshift.goLive(player)
                                 else if (player.isCurrentMediaItemSeekable) player.seekToDefaultPosition()
                                 else { player.stop(); player.prepare() }
@@ -1564,12 +1561,12 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                 controls = false
                                 flash = Flash(PIcon.Play, "LIVE")
                             }) {
-                                PlayerIcon(PIcon.Play, it)
+                                PlayerIcon(PIcon.Play, it, size = 21.dp)
                             }
                             // Recording of the running show (from the buffer, without a second connection)
                             PlayerButtonsLogic.REC -> {
                                 val recOn = Recorder.isRecording(cur.itemId)
-                                PRoundButton(firstMod(id), label = if (recOn) "Aufnahme beenden" else "Aufnehmen", onLabel = setLabel, onClick = {
+                                DockButton(firstMod(id), label = if (recOn) "Aufnahme beenden" else "Aufnehmen", onLabel = setLabel, onClick = {
                                     val ch = curItem
                                     if (ch == null) flash = Flash(null, "Sender unbekannt")
                                     else if (recOn) { Recorder.stopFor(ctx, ch.id); flash = Flash(null, "Aufnahme beendet") }
@@ -1579,53 +1576,53 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                         val r = if (ok && t != null) Recorder.start(ctx, ch, Epg.current(epg), t) else null
                                         flash = Flash(null, if (r != null) "Aufnahme gestartet" else "Zu wenig freier Speicher")
                                     }
-                                }) { c -> Box(Modifier.size(20.dp).clip(CircleShape).background(if (recOn) Color(0xFFFF3B30) else c)) }
+                                }) { c -> Box(Modifier.size(15.dp).clip(CircleShape).background(if (recOn) Color(0xFFFF3B30) else c)) }
                             }
-                            PlayerButtonsLogic.FROMSTART -> PRoundButton(firstMod(id), label = "Von Anfang an", onLabel = setLabel, onClick = {
+                            PlayerButtonsLogic.FROMSTART -> DockButton(firstMod(id), label = "Von Anfang an", onLabel = setLabel, onClick = {
                                 val ch = curItem
                                 val e = Epg.current(epg)
                                 if (ch != null && e != null) playArchive(ch, e) else flash = Flash(null, "Kein Programm bekannt")
                             }) { AppIcon(AIcon.Catchup, it, size = 26.dp) }
-                            PlayerButtonsLogic.ARCHIVE -> PRoundButton(Modifier.focusRequester(btn.getValue(Panel.ARCHIVE)).then(firstMod(id)), label = "Archiv: verpasste Sendungen", onLabel = setLabel, onClick = { openPanel(Panel.ARCHIVE) }) {
+                            PlayerButtonsLogic.ARCHIVE -> DockButton(Modifier.focusRequester(btn.getValue(Panel.ARCHIVE)).then(firstMod(id)), label = "Archiv: verpasste Sendungen", onLabel = setLabel, onClick = { openPanel(Panel.ARCHIVE) }) {
                                 AppIcon(AIcon.History, it, size = 26.dp)
                             }
                             // With own channel lists: choose where to (favorites or an own list); otherwise toggle favorite directly
                             PlayerButtonsLogic.FAV -> Box {
                                 var favMenu by remember { mutableStateOf(false) }
-                                PRoundButton(
+                                DockButton(
                                     firstMod(id),
                                     label = if (ChannelLists.lists.isNotEmpty()) "Favoriten & Listen" else if (fav) "Aus Favoriten entfernen" else "Zu Favoriten hinzufügen", onLabel = setLabel,
                                     onClick = { if (ChannelLists.lists.isNotEmpty() && curItem != null) favMenu = true else Library.toggleFav(ctx, cur.itemId) }
-                                ) { c -> PlayerIcon(if (fav) PIcon.StarOn else PIcon.StarOff, if (fav && c == Color.White) PT.Gold else c) }
+                                ) { c -> PlayerIcon(if (fav) PIcon.StarOn else PIcon.StarOff, if (fav && c == Color.White) PT.Gold else c, size = 21.dp) }
                                 val ci = curItem
                                 if (favMenu && ci != null) ChannelMenu(ci, null, null) { favMenu = false }
                             }
-                            PlayerButtonsLogic.TRACKS -> PRoundButton(Modifier.focusRequester(btn.getValue(Panel.TRACKS)).then(firstMod(id)), label = "Audio & Untertitel", onLabel = setLabel, onClick = { openPanel(Panel.TRACKS) }) {
-                                PlayerIcon(PIcon.AudioSubs, it)
+                            PlayerButtonsLogic.TRACKS -> DockButton(Modifier.focusRequester(btn.getValue(Panel.TRACKS)).then(firstMod(id)), label = "Audio & Untertitel", onLabel = setLabel, onClick = { openPanel(Panel.TRACKS) }) {
+                                PlayerIcon(PIcon.AudioSubs, it, size = 21.dp)
                             }
                             // Live channel with several qualities: pick the stream (4K / Full HD / HD / SD)
-                            PlayerButtonsLogic.QUALITY -> PRoundButton(firstMod(id), label = "Qualität", onLabel = setLabel, onClick = { openPanel(Panel.QUALITY) }) {
+                            PlayerButtonsLogic.QUALITY -> DockButton(firstMod(id), label = "Qualität", onLabel = setLabel, onClick = { openPanel(Panel.QUALITY) }) {
                                 AppIcon(AIcon.Sliders, it, size = 26.dp)
                             }
-                            PlayerButtonsLogic.SCORE -> PRoundButton(firstMod(id), label = "Score-Overlay", onLabel = setLabel, onClick = { scoreDlg = true }) {
+                            PlayerButtonsLogic.SCORE -> DockButton(firstMod(id), label = "Score-Overlay", onLabel = setLabel, onClick = { scoreDlg = true }) {
                                 AppIcon(AIcon.Live, it, size = 26.dp)
                             }
                             // Not shown by default (they are in the player menu "Settings"), but the user can add them back
-                            PlayerButtonsLogic.ASPECT -> PRoundButton(Modifier.focusRequester(btn.getValue(Panel.ASPECT)).then(firstMod(id)), label = "Bildformat", onLabel = setLabel, onClick = { openPanel(Panel.ASPECT) }) {
-                                PlayerIcon(PIcon.Aspect, it)
+                            PlayerButtonsLogic.ASPECT -> DockButton(Modifier.focusRequester(btn.getValue(Panel.ASPECT)).then(firstMod(id)), label = "Bildformat", onLabel = setLabel, onClick = { openPanel(Panel.ASPECT) }) {
+                                PlayerIcon(PIcon.Aspect, it, size = 21.dp)
                             }
                             // Second stream (round 22): without a second picture channel selection, otherwise the menu with arrangement, audio and swap
-                            PlayerButtonsLogic.SECOND -> PRoundButton(firstMod(id), label = "Zusatzbild", onLabel = setLabel, onClick = {
+                            PlayerButtonsLogic.SECOND -> DockButton(firstMod(id), label = "Zusatzbild", onLabel = setLabel, onClick = {
                                 if (second == null) { pickSecond = true; controls = false; openChannels() } else openPanel(Panel.MENU)
                             }) {
                                 AppIcon(AIcon.Layers, it, size = 26.dp)
                             }
-                            PlayerButtonsLogic.EXTERNAL -> PRoundButton(firstMod(id), label = "Extern öffnen", onLabel = setLabel, onClick = { player.pause(); openExternal(ctx, cur.url, cur.title) }) {
-                                PlayerIcon(PIcon.External, it)
+                            PlayerButtonsLogic.EXTERNAL -> DockButton(firstMod(id), label = "Extern öffnen", onLabel = setLabel, onClick = { player.pause(); openExternal(ctx, cur.url, cur.title) }) {
+                                PlayerIcon(PIcon.External, it, size = 21.dp)
                             }
                         }
-                        PRoundButton(Modifier.focusRequester(btn.getValue(Panel.MENU)).then(firstMod("menu")), label = "Einstellungen", onLabel = setLabel, onClick = { openPanel(Panel.MENU) }) {
-                            PlayerIcon(PIcon.Settings, it)
+                        DockButton(Modifier.focusRequester(btn.getValue(Panel.MENU)).then(firstMod("menu")), label = "Einstellungen", onLabel = setLabel, onClick = { openPanel(Panel.MENU) }) {
+                            PlayerIcon(PIcon.Settings, it, size = 21.dp)
                         }
                     }
                 }
@@ -1647,8 +1644,8 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                             Modifier.fillMaxWidth().padding(top = 12.dp, start = 88.dp).height(20.dp),
                             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(ctrlLabel, color = Muted, fontSize = 14.sp, maxLines = 1)
-                            Text("Links: Schnellguide  ·  Rechts: TV-Guide  ·  Hoch und Runter wechseln den Sender", color = Muted, fontSize = 14.sp, maxLines = 1)
+                            Text(ctrlLabel, color = Muted, fontSize = 13.sp, maxLines = 1)
+                            Text("Links: Schnellguide  ·  Rechts: TV-Guide  ·  Hoch und Runter wechseln den Sender", color = Muted, fontSize = 13.sp, maxLines = 1)
                         }
                     } else {
                         val stepS = (step / 1000).toString()

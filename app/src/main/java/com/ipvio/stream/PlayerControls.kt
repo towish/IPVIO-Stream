@@ -87,6 +87,19 @@ fun PRoundButton(
     }
 }
 
+/** T-118: the OK-menu dock button — smaller than the standard round button, as in the maintainer's mockup. */
+@Composable
+fun DockButton(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    label: String = "",
+    onLabel: (String) -> Unit = {},
+    onClick: () -> Unit,
+    content: @Composable (Color) -> Unit
+) {
+    PRoundButton(modifier, size = 42.dp, enabled = enabled, label = label, onLabel = onLabel, onClick = onClick, content = content)
+}
+
 /** Small info badge, e.g. "4K", "HEVC", "Staffel 2". */
 @Composable
 fun PChip(text: String, modifier: Modifier = Modifier, filled: Boolean = false, icon: AIcon? = null, raw: Boolean = false) {
