@@ -36,7 +36,9 @@ android {
         minSdk = 24
         targetSdk = 37
         // Raise both for every release; the GitHub release tag must match versionName (e.g. tag "v1.1").
-        versionCode = 20
+        // T-112 (DubTvP): CI passes -PbuildCode=<1000 + run number> so every CI build is strictly newer
+        // than the previous one and the in-app updater can offer it. Local builds keep 20.
+        versionCode = (findProperty("buildCode") as? String)?.toIntOrNull() ?: 20
         versionName = "1.5.4"
         // Name under the icon; the debug build overrides it (see buildTypes)
         // T-031: the app is called DubTvP; the application ID com.ipvio.stream stays (updates and user data)

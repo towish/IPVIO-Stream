@@ -119,8 +119,8 @@ class UpdateLogicTest {
     }
 
     @Test fun apk_adresse_relativ_zur_release_url() {
-        val base = "https://github.com/Emrodev/IPVIO-Stream/releases/latest/download/update.json"
-        assertEquals("https://github.com/Emrodev/IPVIO-Stream/releases/latest/download/IPVIO-Stream.apk", UpdateLogic.resolve(base, "IPVIO-Stream.apk"))
+        val base = "https://github.com/towish/IPVIO-Stream/releases/latest/download/update.json"
+        assertEquals("https://github.com/towish/IPVIO-Stream/releases/latest/download/IPVIO-Stream.apk", UpdateLogic.resolve(base, "IPVIO-Stream.apk"))
     }
 
     @Test fun signer_verdict_never_blocks_when_unreadable() {

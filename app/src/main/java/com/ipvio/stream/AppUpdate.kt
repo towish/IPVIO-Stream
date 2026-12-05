@@ -43,10 +43,12 @@ data class UpdateInfo(
  */
 object AppUpdate {
     /** Built-in fallback address: the GitHub API of the latest release of the project. */
-    const val DEFAULT_URL = "https://api.github.com/repos/Emrodev/IPVIO-Stream/releases/latest"
+    // T-112 (DubTvP): the fork's own rolling release — CI publishes update.json + the APK there on every build,
+    // so this app updates from the fork, never from upstream (whose APK carries a different signer anyway).
+    const val DEFAULT_URL = "https://api.github.com/repos/towish/IPVIO-Stream/releases/latest"
 
     /** Built-in primary address: `update.json` attached to the latest release (T-015). */
-    const val PRIMARY_URL = "https://github.com/Emrodev/IPVIO-Stream/releases/latest/download/update.json"
+    const val PRIMARY_URL = "https://github.com/towish/IPVIO-Stream/releases/latest/download/update.json"
 
     /** Found update (for the bell), null = none known. */
     var available by mutableStateOf<UpdateInfo?>(null)
