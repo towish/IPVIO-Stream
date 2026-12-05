@@ -706,7 +706,8 @@ fun HomeScreen(
     val viewDemo = ViewLive.active && ViewLive.tab == 3
     LaunchedEffect(viewDemo, rowMovies) {
         if (viewDemo && (Billboard.focused == null || Billboard.focused?.kind == Kind.LIVE)) rowMovies.firstOrNull()?.let { Billboard.focused = it }
-    }    val bbOnState = remember(tab) {
+    }
+    val bbOnState = remember(tab) {
         derivedStateOf {
             if (bbTab && ViewLive.active && ViewLive.tab == 3 && Billboard.focused != null) return@derivedStateOf true
             if (!bbTab || !Billboard.cardFocus || Billboard.focused == null) return@derivedStateOf false

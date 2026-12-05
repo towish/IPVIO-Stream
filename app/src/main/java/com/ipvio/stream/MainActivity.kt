@@ -244,7 +244,7 @@ private val SE_RE = Regex("""S(\d+)E(\d+)""")
  * items that are composed ahead but not placed.
  */
 @Composable
-private fun (hidden: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+private fun KeepAliveBox(hidden: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
     // One policy object per state, so recompositions do not ask for a new measure pass
     val policy = remember(hidden) {
         androidx.compose.ui.layout.MeasurePolicy { measurables, constraints ->

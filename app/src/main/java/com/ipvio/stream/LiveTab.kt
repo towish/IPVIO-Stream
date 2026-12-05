@@ -85,6 +85,15 @@ private object LiveRecCache {
     @Volatile var items: List<Item> = emptyList()
 }
 
+/** T-069 (amont) : listes filtrées de la dernière visite ; vidé par [ScreenCaches]. Conservé pour Mem.kt, même si notre LiveTab ne s'en sert pas. */
+internal object LiveListCache {
+    val live = LastResults<List<Item>>(max = 1)
+    val groups = LastResults<Map<String, List<Item>>>(max = 1)
+    /** Channels by id, only built when an own channel list needs it */
+    val byId = LastResults<Map<String, Item>>(max = 1)
+    fun clear() { live.clear(); groups.clear(); byId.clear() }
+}
+
 /** Reads the focused channel only here, so a focus change recomposes the backdrop and not the whole Live TV tab. */
 @Composable
 private fun FocusedBackdrop(focused: State<Item?>, modifier: Modifier) { LiveBackdrop(focused.value, modifier) }

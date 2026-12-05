@@ -205,6 +205,7 @@ object Xmltv {
     private fun parseTime(s: String?): Long? = xmltvTime(s)
 
     private const val MAX_PER_CHANNEL = 80
+    private const val MAX_DESC = 400
     @Volatile private var truncated = false
 
     private fun shortDesc(d: String): String =

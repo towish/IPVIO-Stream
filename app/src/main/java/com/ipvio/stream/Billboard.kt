@@ -74,7 +74,8 @@ object Billboard {
     /** T-107: selected button while calm ([BillboardLogic.CALM_PLAY] / [BillboardLogic.CALM_STOP]). */
     var calmSel by mutableStateOf(BillboardLogic.CALM_PLAY)
     /** T-107: the user stopped the trailer of the title in [focused]; the next title plays again. */
-    var trailerStopped by mutableStateOf(false)    fun mark(item: Item) {
+    var trailerStopped by mutableStateOf(false)
+    fun mark(item: Item) {
         // T-104: live channels too (channel info and a muted preview in the big picture); not in the classic home (T-106)
         if (item.kind == Kind.LIVE && !BillboardLogic.liveInPreview(General.homeClassic)) return
         cardFocus = true
@@ -189,7 +190,8 @@ fun BillboardInfo(item: Item, modifier: Modifier = Modifier) {
             else (fadeIn(tween(220, delayMillis = 120)) togetherWith fadeOut(tween(120))) using null
         }
     ) { c ->
-        if (c.kind == Kind.LIVE) { LiveBillboardInfo(c); return@AnimatedContent }        val m = rememberFullMeta(c, rememberMeta(c))
+        if (c.kind == Kind.LIVE) { LiveBillboardInfo(c); return@AnimatedContent }
+        val m = rememberFullMeta(c, rememberMeta(c))
         Column(Modifier.widthIn(max = dpx(980)), verticalArrangement = Arrangement.spacedBy(dpx(14))) {
             // Only the picture quality: the filter above already says movie or series
             qualityOf(c)?.let { Kicker(it.uppercase()) }
