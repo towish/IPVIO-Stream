@@ -152,9 +152,15 @@ fun QuickGuide(
                 return@onPreviewKeyEvent true
             }
             when (k) {
-                Key.DirectionUp, Key.DirectionDown -> {
-                    val delta = if (k == Key.DirectionDown) 1 else -1
-                    if (pos < 0) pos = 0 else { select(QuickGuideLogic.step(sel, delta, list.size)); pos = 0 }
+                Key.DirectionUp -> when {
+                    pos < 0 -> Unit // on the filter chips: Up stays there
+                    pos > 0 -> pos = 0
+                    // T-114 (maintainer): the chips sit ABOVE the list — Up on the first channel must reach them
+                    QuickGuideLogic.upToChips(sel, pos) -> pos = -1
+                    else -> { select(QuickGuideLogic.step(sel, -1, list.size)); pos = 0 }
+                }
+                Key.DirectionDown -> {
+                    if (pos < 0) pos = 0 else { select(QuickGuideLogic.step(sel, 1, list.size)); pos = 0 }
                 }
                 Key.DirectionRight -> {
                     if (pos < 0) active = QuickGuideLogic.step(active, 1, filters.size)

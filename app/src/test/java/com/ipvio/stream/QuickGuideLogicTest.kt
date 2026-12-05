@@ -85,4 +85,11 @@ class QuickGuideLogicTest {
         assertTrue(QuickGuideLogic.acceptsOk(repeatCount = 0))
         assertEquals(false, QuickGuideLogic.acceptsOk(repeatCount = 1))
     }
+
+    @Test fun upReachesTheChipsOnlyFromTheFirstChannel() {
+        assertTrue(QuickGuideLogic.upToChips(sel = 0, pos = 0))
+        assertEquals(false, QuickGuideLogic.upToChips(sel = 3, pos = 0))
+        assertEquals(false, QuickGuideLogic.upToChips(sel = 0, pos = 2))
+        assertEquals(false, QuickGuideLogic.upToChips(sel = 0, pos = -1))
+    }
 }

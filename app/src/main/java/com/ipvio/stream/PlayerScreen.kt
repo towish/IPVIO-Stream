@@ -1457,8 +1457,8 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                         .background(Brush.verticalGradient(listOf(PT.ScrimTop, Color.Transparent)))
                 )
                 Box(
-                    Modifier.fillMaxWidth().height(320.dp).align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color(0x85000000), 1f to PT.ScrimBottom))
+                    Modifier.fillMaxWidth().height(400.dp).align(Alignment.BottomCenter)
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0x85000000), 1f to PT.ScrimBottom))
                 )
 
                 // Title (top left) – for live the info block at the bottom takes over
@@ -1500,7 +1500,8 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
 
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .padding(start = PT.MarginX, end = PT.MarginX, bottom = PT.MarginY)
+                        // T-114: extra bottom room so the focused button's label row is never clipped by the TV's edge/overscan
+                        .padding(start = PT.MarginX, end = PT.MarginX, bottom = PT.MarginY + 24.dp)
                 ) {
                     if (cur.live) {
                         LiveInfoBlock(curItem, cur.title, curNum, epg)
@@ -1514,11 +1515,10 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                             },
                             horizontalArrangement = Arrangement.spacedBy(PT.BtnGap), verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // T-062: rewind and fast-forward first (fixed, only where they can work), then the buttons chosen in
-                            // Settings > Live TV, "Settings" last. The channel list and the TV guide are on Left and Right.
+                            // T-062 + T-114: rewind, pause and fast-forward first (fixed, ALWAYS shown — see below), then the
+                            // buttons chosen in Settings > Live TV, "Settings" last. The quick guide is on Left, the TV guide on Right.
                             val canBuf = LiveTimeshift.active
                             val hasCatchup = Catchup.has(curItem)
-                            val seekBtn = canBuf || (hasCatchup && cur.archive == null)
                             val liveStepS = (step / 1000).toString()
                             val canRec = cur.archive == null && TapLogic.tappable(resolvedUrl.ifEmpty { cur.url })
                             val shownIds = PlayerButtonPrefs.live.filter { id ->
@@ -1531,18 +1531,31 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                 }
                             }
                             // The first button of the row takes the focus when the controls open
-                            val firstBtn = if (seekBtn) "seekback" else shownIds.firstOrNull() ?: "menu"
+                            val firstBtn = "seekback"
                             fun firstMod(id: String): Modifier = if (id == firstBtn) Modifier.focusRequester(liveFirst) else Modifier
-                            if (seekBtn) {
-                                PRoundButton(firstMod("seekback"), label = "$liveStepS Sekunden zurück", onLabel = setLabel, onClick = {
-                                    if (canBuf) { LiveTimeshift.seekBy(player, -step); flash = Flash(PIcon.Replay, "−$liveStepS s") } else rewindLive()
-                                }) { PlayerIcon(PIcon.Replay, it) }
-                            }
-                            if (canBuf) {
-                                PRoundButton(label = "$liveStepS Sekunden vor", onLabel = setLabel, onClick = {
-                                    LiveTimeshift.seekBy(player, step); flash = Flash(PIcon.Forward, "+$liveStepS s")
-                                }) { PlayerIcon(PIcon.Forward, it) }
-                            }
+                            // T-114 (maintainer): the transport trio is always there. Pause works on every live stream; the
+                            // jumps use the timeshift buffer first, then the catchup archive, then the player's live window.
+                            PRoundButton(firstMod("seekback"), label = "$liveStepS Sekunden zurück", onLabel = setLabel, onClick = {
+                                when {
+                                    canBuf -> { LiveTimeshift.seekBy(player, -step); flash = Flash(PIcon.Replay, "−$liveStepS s") }
+                                    hasCatchup && cur.archive == null -> rewindLive()
+                                    player.isCurrentMediaItemSeekable -> { player.seekTo((player.currentPosition - step).coerceAtLeast(0L)); flash = Flash(PIcon.Replay, "−$liveStepS s") }
+                                    else -> rewindLive()
+                                }
+                            }) { PlayerIcon(PIcon.Replay, it) }
+                            PRoundButton(
+                                label = if (playing) "Pause" else "Abspielen", onLabel = setLabel, onClick = { togglePlay() }
+                            ) { PlayerIcon(if (playing) PIcon.Pause else PIcon.Play, it) }
+                            PRoundButton(label = "$liveStepS Sekunden vor", onLabel = setLabel, onClick = {
+                                when {
+                                    canBuf -> { LiveTimeshift.seekBy(player, step); flash = Flash(PIcon.Forward, "+$liveStepS s") }
+                                    player.isCurrentMediaItemSeekable && player.duration > 0 -> {
+                                        player.seekTo((player.currentPosition + step).coerceAtMost((player.duration - 1000).coerceAtLeast(0L)))
+                                        flash = Flash(PIcon.Forward, "+$liveStepS s")
+                                    }
+                                    else -> flash = Flash(PIcon.Play, "LIVE")
+                                }
+                            }) { PlayerIcon(PIcon.Forward, it) }
                             for (id in shownIds) when (id) {
                                 PlayerButtonsLogic.BACKLIVE -> PRoundButton(firstMod(id), label = "Zurück zu Live", onLabel = setLabel, onClick = {
                                     if (LiveTimeshift.active) LiveTimeshift.goLive(player)
@@ -1622,7 +1635,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(ctrlLabel, color = Muted, fontSize = 14.sp, maxLines = 1)
-                            Text("Links: Senderliste  ·  Rechts: TV-Guide  ·  Hoch und Runter wechseln den Sender", color = Muted, fontSize = 14.sp, maxLines = 1)
+                            Text("Links: Schnellguide  ·  Rechts: TV-Guide  ·  Hoch und Runter wechseln den Sender", color = Muted, fontSize = 14.sp, maxLines = 1)
                         }
                     } else {
                         val stepS = (step / 1000).toString()

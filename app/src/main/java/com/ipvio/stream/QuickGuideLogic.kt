@@ -77,6 +77,9 @@ object QuickGuideLogic {
     /** OK counts only on the first key-down: a held OK (the press that opened the guide) must not tune at once. */
     fun acceptsOk(repeatCount: Int): Boolean = repeatCount == 0
 
+    /** T-114: Up on the first channel of the list (focused on its running show) moves to the filter chips above. */
+    fun upToChips(sel: Int, pos: Int): Boolean = pos == 0 && sel == 0
+
     /** Progress of a show at [nowSec], 0..1 (0 for a show without length). */
     fun progress(e: EpgEntry, nowSec: Long): Float {
         val len = e.end - e.start
