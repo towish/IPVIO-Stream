@@ -18,8 +18,8 @@ All three fixed here, against the approved mockups (not against taste):
   18 → 15 sp, next 15 → 13 sp); the focused-button label row 14 → 13 sp.
 
 ## Full guide (Right) — redone to the G2 mockup
-- Page veil Bg alpha 0.90 → **0.60**: the picture actually shows through now (on the device the guide
-  read as a solid blue wall).
+- Page veil Bg alpha 0.90 → **0.60**, then **0.35** (maintainer: the G2 prototype was paler still —
+  the picture dominates, the veil only takes the glare off the texts).
 - Show blocks are **glass** again (BlockBase/BlockPast translucent, hairline border in white 18 %);
   safe because the focused block is an opaque white pill (the round-14 overlap concern).
 - Channel cells are **bare** (no glass pill, no border) — only the focused cell is a white pill.

@@ -314,7 +314,7 @@ fun Guide(
                     addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
                     addRoundRect(hole)
                 }
-                drawPath(path, Bg.copy(alpha = 0.60f))
+                drawPath(path, Bg.copy(alpha = 0.35f))
             }
             .padding(start = 24.dp, top = 14.dp, bottom = 10.dp, end = 24.dp)
     ) {
