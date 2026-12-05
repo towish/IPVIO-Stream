@@ -130,15 +130,21 @@ object GuideCollectionLogic {
      * "Super Écran" in a cinema category, French groups without "quebec" in the name).
      */
     fun migrateDefaults(list: List<CollectionDef>): List<CollectionDef> {
-        // Only the lone stored default list is upgraded; anything the user already
-        // extended or trimmed stays exactly as it is.
-        if (list.size != 1 || list[0].id != 1) return list
-        val qc = list[0]
-        val refreshed = if (qc.nameKeywords == OLD_QC_NAME_KEYWORDS && qc.groupKeywords == OLD_QC_GROUP_KEYWORDS) {
-            val fresh = defaultCollections().first { it.id == 1 }
-            qc.copy(nameKeywords = fresh.nameKeywords, groupKeywords = fresh.groupKeywords)
-        } else qc
-        return listOf(refreshed) + defaultCollections().drop(1)
+        val defaults = defaultCollections()
+        // T-038 keyword refresh, but only for an untouched default list: either the
+        // lone stored default (pre-sports installs) or the full default set. A list
+        // the user extended, renamed or trimmed stays exactly as it is.
+        val isDefaultSet = list.map { it.id } == defaults.map { it.id } &&
+            list.zip(defaults).all { (a, b) -> a.id == 1 || (a.name == b.name && a.emoji == b.emoji) }
+        var out = list
+        val qc = out.firstOrNull { it.id == 1 }
+        if (qc != null && (list.size == 1 || isDefaultSet) &&
+            qc.nameKeywords == OLD_QC_NAME_KEYWORDS && qc.groupKeywords == OLD_QC_GROUP_KEYWORDS) {
+            val fresh = defaults.first { it.id == 1 }
+            out = out.map { if (it.id == 1) it.copy(nameKeywords = fresh.nameKeywords, groupKeywords = fresh.groupKeywords) else it }
+        }
+        if (out.size == 1 && out[0].id == 1) return out + defaults.drop(1)
+        return out
     }
 
     /**
