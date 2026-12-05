@@ -37,9 +37,6 @@ object LiveSettings {
     /** #96: automatic genre categories (Sport, Movies, ...) before the provider's categories in Live TV. Default on, as before. */
     var genres by mutableStateOf(true)
         private set
-    /** T-111: OK in the live player opens the quick guide (off = OK shows the playback controls, as before). */
-    var quickOk by mutableStateOf(true)
-        private set
     /** T-111: muted live preview of the focused channel in the quick guide instead of its last still. Off by default. */
     var quickLive by mutableStateOf(false)
         private set
@@ -55,18 +52,16 @@ object LiveSettings {
         recPad = p.getInt("pad", 3).coerceIn(0, 30)
         upIsNext = p.getBoolean("up_next", false)
         genres = p.getBoolean("genres", true)
-        quickOk = p.getBoolean("quick_ok", true)
         quickLive = p.getBoolean("quick_live", false)
     }
 
     private fun save(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         .putBoolean("ts", timeshift).putInt("mb", bufferMb).putInt("dir", recDir).putInt("pad", recPad)
         .putBoolean("up_next", upIsNext).putBoolean("genres", genres)
-        .putBoolean("quick_ok", quickOk).putBoolean("quick_live", quickLive).apply()
+        .putBoolean("quick_live", quickLive).apply()
 
     fun setUpIsNext(c: Context, v: Boolean) { upIsNext = v; save(c) }
     fun setGenres(c: Context, v: Boolean) { genres = v; save(c) }
-    fun setQuickOk(c: Context, v: Boolean) { quickOk = v; save(c) }
     fun setQuickLive(c: Context, v: Boolean) { quickLive = v; save(c) }
     fun setTimeshift(c: Context, v: Boolean) { timeshift = v; save(c) }
     fun setBufferMb(c: Context, v: Int) { bufferMb = v; save(c) }

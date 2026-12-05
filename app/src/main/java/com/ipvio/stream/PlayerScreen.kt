@@ -1182,14 +1182,15 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                     cur.live && digitBuf.isNotEmpty() && (k == Key.DirectionCenter || k == Key.Enter) -> { commitDigits(); true }
                     controls || panel != Panel.NONE || showChannels || showGuide || showQuick -> false
                     else -> when (k) {
-                        Key.DirectionLeft -> { if (cur.live) openChannels() else stepSeek(-1); true }
+                        // T-113 (maintainer): Left opens the quick guide (T-111) — it replaces the old channel list here; Boomer keeps the list.
+                        Key.DirectionLeft -> { if (cur.live) { if (!Boomer.enabled) showQuick = true else openChannels() } else stepSeek(-1); true }
                         Key.DirectionRight -> { if (cur.live) { controls = false; showGuide = true } else stepSeek(1); true }
                         Key.DirectionCenter, Key.Enter -> {
                             val seg = activeSeg
                             if (showNextCard) { playEpisode(epList[epIdx + 1]); true }
                             else if (seg != null && segVisible) { skipSeg(seg); true }
-                            // T-111: OK opens the quick guide (setting "OK öffnet den Schnellguide"; off = controls as before)
-                            else if (cur.live) { if (LiveSettings.quickOk && !Boomer.enabled) showQuick = true else controls = true; true }
+                            // T-113 (maintainer): OK always shows the playback controls in live TV; the quick guide (T-111) lives on Left.
+                            else if (cur.live) { controls = true; true }
                             // Like YouTube, Netflix & co.: during/shortly after seeking, OK confirms the target position and keeps playing
                             // instead of pausing (that happened because one wants to "confirm" the seek).
                             else if (scrubTarget >= 0) {

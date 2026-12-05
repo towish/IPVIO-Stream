@@ -34,11 +34,6 @@ internal fun LiveBufferSection(ctx: Context) {
     ) { LiveSettings.setUpIsNext(ctx, it) }
     SectionTitle("Schnellguide")
     ToggleRow(
-        "OK öffnet den Schnellguide",
-        "Im Live-TV-Player öffnet OK eine Leiste mit den Sendern und ihrem Programm, das Bild läuft weiter. Aus: OK zeigt die Wiedergabe-Steuerung.",
-        LiveSettings.quickOk
-    ) { LiveSettings.setQuickOk(ctx, it) }
-    ToggleRow(
         "Live-Vorschau im Schnellguide",
         "Zeigt den markierten Sender nach kurzer Pause als stumme Vorschau statt des letzten Bildes. Braucht eine zweite Verbindung zum Anbieter; nicht bei „Schwaches Gerät“.",
         LiveSettings.quickLive
