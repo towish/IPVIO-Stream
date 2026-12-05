@@ -381,3 +381,11 @@ Format used by `behaviour-check.sh`: one line `- Marker: \`text\` in \`path\`` p
 - Test steps: see `docs/tasks/T-107-home-first-view-and-calm-trailer.md`.
 - Status: not device tested.
 
+
+### B-046 Live player: OK opens the quick guide (T-111)
+
+- Expected: while a live channel plays and nothing else is open, OK opens a band at the bottom (picture keeps playing): filter chips (All channels, Favorites, Recently watched, own collections), 5 channels with number, logo, show now and progress, and on the right the last picture of the focused channel, its show and the next 3. Up/Down move the channels, Right/Left move along the shows (Left from "now" to the chips, Left/Right there switch the filter), OK on "now" tunes, OK on a later show sets or clears a reminder, digits jump to a channel number, Back closes, 10 s without a key closes. Settings > Live TV "OK öffnet den Schnellguide" off: OK shows the controls as before. "Live-Vorschau im Schnellguide" (off by default): muted preview after 1.5 s, not with "Weak device". Not in Boomer mode.
+- Marker: `if (LiveSettings.quickOk && !Boomer.enabled) showQuick = true else controls = true` in `app/src/main/java/com/ipvio/stream/PlayerScreen.kt`
+- Marker: `fun QuickGuide(` in `app/src/main/java/com/ipvio/stream/QuickGuide.kt`
+- Test steps: see `docs/tasks/T-111-quick-guide.md`.
+- Status: not device tested.

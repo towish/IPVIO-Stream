@@ -40,4 +40,32 @@ object GuideGridLogic {
 
     /** Number of whole text lines of [lineHeight] that fit into [height] (at least 1). */
     fun linesThatFit(height: Float, lineHeight: Float): Int = if (lineHeight <= 0f) 1 else (height / lineHeight).toInt().coerceAtLeast(1)
+
+    /** T-108: channels preloaded on each side of the current one (about two screens of rows). */
+    const val PRELOAD_RADIUS = 12
+
+    /** T-108: indices [center], center+1, center-1, center+2 … within [radius], without sorting the whole list. */
+    fun preloadOrder(size: Int, center: Int, radius: Int): List<Int> {
+        if (size <= 0) return emptyList()
+        val c = center.coerceIn(0, size - 1)
+        val out = ArrayList<Int>(2 * radius + 1)
+        out.add(c)
+        for (d in 1..radius) {
+            if (c + d < size) out.add(c + d)
+            if (c - d >= 0) out.add(c - d)
+        }
+        return out
+    }
+
+    /**
+     * T-108 smart default category: the first keyword collection or own list holding the current channel
+     * (in the user's order), else its provider group, so the guide does not open on every channel.
+     * 0 (the first category) when none holds it.
+     */
+    fun <C> defaultCategory(cats: List<C>, isCollection: (C) -> Boolean, isGroup: (C) -> Boolean, holdsCurrent: (C) -> Boolean): Int {
+        val coll = cats.indexOfFirst { isCollection(it) && holdsCurrent(it) }
+        if (coll >= 0) return coll
+        val group = cats.indexOfFirst { isGroup(it) && holdsCurrent(it) }
+        return if (group >= 0) group else 0
+    }
 }

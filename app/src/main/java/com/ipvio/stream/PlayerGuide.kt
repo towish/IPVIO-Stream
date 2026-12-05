@@ -161,10 +161,47 @@ fun Guide(
     var showSearch by remember { mutableStateOf(false) }
     var showCollections by remember { mutableStateOf(false) }
     // Categories on the left (as in the design): current list, all channels, favorites, own lists, collections, provider groups
-    // Memoized: building the categories scans the whole channel list (collections match by keyword),
-    // so it only runs again when the list, the collections, the guide-only switch or the loaded EPG changes.
-    val cats = remember(list, all, Library.favs.size, ChannelLists.lists.size, GuideCollections.version, GuidePrefs.onlyWithGuide, Xmltv.channelCount) { guideCategories(list, all) }
+    // T-108: building the categories scans the whole channel list (guide filter, 10 collections, groups) – on the
+    // Fire TV Stick that froze the guide 2–3 times per open (again when the fold cache and the EPG finished).
+    // It now runs off the main thread on snapshot copies; the guide opens at once with the current list.
+    val quickCats = remember(list, all) {
+        if (list.size != all.size && list.isNotEmpty()) listOf(GuideCat("Aktuelle Liste", list, AIcon.Play), GuideCat("Alle Sender", all, AIcon.Grid))
+        else listOf(GuideCat("Alle Sender", all, AIcon.Grid))
+    }
+    val onlyGuide = GuidePrefs.onlyWithGuide
+    val favIds = Library.favs.toList()
+    val ownLists = ChannelLists.lists.toList()
+    val colls = GuideCollections.list.toList()
+    val cats by produceState(quickCats, list, all, favIds, ownLists, colls, GuideCollections.version, onlyGuide, Xmltv.channelCount) {
+        value = withContext(Dispatchers.Default) { guideCategories(list, all, onlyGuide, favIds, ownLists, colls, ::hasGuide) }
+    }
     var catIdx by remember { mutableIntStateOf(0) }
+    // T-108: the chosen category follows its name when the list is rebuilt (indices move when e.g. favorites appear)
+    var catName by remember { mutableStateOf<String?>(null) }
+    var catPicked by remember { mutableStateOf(false) }
+    LaunchedEffect(cats) {
+        val c = cats
+        if (c === quickCats) return@LaunchedEffect
+        val n = catName
+        val i = when {
+            // Smart default: zapping in all channels, open on the collection (else the provider group) of the
+            // current channel instead of all 18,000 channels – until the user picks a category himself
+            !catPicked && list.size == all.size -> guideDefaultCategory(c, curId)
+            n != null -> c.indexOfFirst { it.name == n }
+            else -> -1
+        }
+        val moved = i >= 0 && i != catIdx
+        if (i >= 0) catIdx = i
+        catName = c.getOrNull(catIdx)?.name
+        // The grid was rebuilt under the focused row: give the focus back to the current channel
+        if (moved && !inCats) repeat(10) { if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect; delay(50) }
+    }
+    /** The user chose category [i]: keep it by name across rebuilds, no smart default any more. */
+    fun pickCat(i: Int) {
+        catIdx = i
+        catName = cats.getOrNull(i)?.name
+        catPicked = true
+    }
     val shown = cats.getOrNull(catIdx)?.items ?: list
     val catReq = remember { FocusRequester() }
     // T-028: a focus step in the categories no longer switches the grid (each switch rebuilt the rows and started loading their
@@ -175,7 +212,7 @@ fun Guide(
         if (h < 0 || h == catIdx) return@LaunchedEffect
         delay(ChannelMenuLogic.PREVIEW_DELAY_MS)
         while (LiveHold.active()) delay(80)
-        catIdx = h
+        pickCat(h)
     }
     val catScope = rememberCoroutineScope()
     val catLs = rememberLazyListState()
@@ -183,17 +220,20 @@ fun Guide(
     val numOf by produceState(emptyMap<String, Int>(), all) {
         value = withContext(Dispatchers.Default) { QcOrder.numbers(all) }
     }
-    val idx = shown.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+    // T-108: once per category / channel, not on every recomposition (each time shift recomposes the guide)
+    val idx = remember(shown, curId) { shown.indexOfFirst { it.id == curId }.coerceAtLeast(0) }
     val ls = key(catIdx) { rememberLazyListState(maxOf(idx - 1, 0)) }
     // Row with the focus (-1 = none yet) and the first/last row requesters for the Up/Down wrap-around (#107)
     var focusedIdx by remember { mutableIntStateOf(-1) }
     val wrapStartReq = remember { FocusRequester() }
     val wrapEndReq = remember { FocusRequester() }
 
-    // Preload program data: first the channels around the current one, 8 at a time
+    // Preload program data: first the channels around the current one, 8 at a time.
+    // T-108: only the ~2 screens around the current channel (no sort over the whole category on the main thread),
+    // and only channels the loaded XMLTV guide does not already cover (each fetch downloads the whole table).
     LaunchedEffect(shown) {
-        val order = shown.indices.sortedBy { kotlin.math.abs(it - idx) }.map { shown[it] }
-        for (chunk in order.take(80).chunked(8)) {
+        val order = GuideGridLogic.preloadOrder(shown.size, idx, GuideGridLogic.PRELOAD_RADIUS).map { shown[it] }.filter { !Xmltv.hasItem(it) }
+        for (chunk in order.chunked(8)) {
             // No preloading while Up/Down is held: network and parsing would compete with scrolling
             while (LiveHold.active()) delay(150)
             coroutineScope { chunk.map { async { EpgFull.get(it) } }.awaitAll() }
@@ -341,7 +381,7 @@ fun Guide(
                         val h = catHover
                         if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight && h >= 0 && h != catIdx) {
                             catHover = -1
-                            catIdx = h
+                            pickCat(h)
                             catScope.launch { repeat(10) { if (runCatching { focus.requestFocus() }.isSuccess) return@launch; delay(50) } }
                             true
                         } else false
@@ -355,7 +395,7 @@ fun Guide(
                         onFocus = { inCats = true; inBlock = false; catHover = ci; catScope.launch { holdJump(catLs, ci) } }, onLeft = onClose) {
                         // OK: this category at once, then into the grid (its rows need a frame or two before they take the focus)
                         catHover = -1
-                        catIdx = ci
+                        pickCat(ci)
                         catScope.launch { repeat(10) { if (runCatching { focus.requestFocus() }.isSuccess) return@launch; delay(50) } }
                     }
                 }
@@ -479,28 +519,45 @@ private val GUIDE_CELL_W = 224.dp
 /** A category on the left in the TV guide. */
 class GuideCat(val name: String, val items: List<Item>, val icon: AIcon?)
 
-/** Channel with known program data: loaded XMLTV, or EPG already fetched once (Xtream cache). */
-fun hasGuide(it: Item): Boolean = Xmltv.has(it.tvgId) || EpgFull.peek(it) != null
+/**
+ * Channel with known program data: loaded XMLTV (by tvg-id or, T-109, by its matched name), or EPG already
+ * fetched once (Xtream cache). Before T-109 only the tvg-id counted: name-matched channels vanished with "guide only".
+ */
+fun hasGuide(it: Item): Boolean = Xmltv.hasItem(it) || EpgFull.peek(it) != null
 
-/** Categories for the TV guide: current list, all channels, favorites, own lists, keyword collections, groups. */
-fun guideCategories(list: List<Item>, all: List<Item>): List<GuideCat> {
+/** T-108 smart default: the collection / own list, else the provider group of [curId] ([GuideGridLogic.defaultCategory]). */
+fun guideDefaultCategory(cats: List<GuideCat>, curId: String): Int =
+    GuideGridLogic.defaultCategory(cats, { it.icon == AIcon.Lists }, { it.icon == null }, { c -> c.items.any { it.id == curId } })
+
+/** Categories for the TV guide from the current settings (favorites, own lists, collections, guide filter). */
+fun guideCategories(list: List<Item>, all: List<Item>): List<GuideCat> =
+    guideCategories(list, all, GuidePrefs.onlyWithGuide, Library.favs.toList(), ChannelLists.lists.toList(), GuideCollections.list.toList(), ::hasGuide)
+
+/**
+ * Categories for the TV guide: current list, all channels, favorites, own lists, keyword collections, groups.
+ * T-108: works only on its arguments (snapshot copies), so the guide can build it off the main thread.
+ */
+fun guideCategories(
+    list: List<Item>, all: List<Item>, onlyGuide: Boolean, favIds: List<String>, lists: List<ChList>,
+    colls: List<CollectionDef>, has: (Item) -> Boolean
+): List<GuideCat> {
     val out = ArrayList<GuideCat>()
     // "Guide only": every category shows only channels with known program data (empty rows disappear)
-    val allF = if (GuidePrefs.onlyWithGuide) all.filter(::hasGuide) else all
-    val listF = if (GuidePrefs.onlyWithGuide) list.filter(::hasGuide) else list
+    val allF = if (onlyGuide) all.filter(has) else all
+    val listF = if (onlyGuide) list.filter(has) else list
     if (listF.size != allF.size && listF.isNotEmpty()) out.add(GuideCat("Aktuelle Liste", listF, AIcon.Play))
     out.add(GuideCat("Alle Sender", allF, AIcon.Grid))
     val byId = allF.associateBy { it.id }
-    val favs = Library.favs.mapNotNull { byId[it] }
+    val favs = favIds.mapNotNull { byId[it] }
     if (favs.isNotEmpty()) out.add(GuideCat("Favoriten", favs, AIcon.Star))
-    for (l in ChannelLists.lists.toList()) {
+    for (l in lists) {
         val items = l.ids.mapNotNull { byId[it] }
         if (items.isNotEmpty()) out.add(GuideCat(l.name, items, AIcon.Lists))
     }
     // Keyword collections (own sauce): channels matched by words in the name or the provider category.
     // Cached folds: the first guide open shows no collections yet (cache still building),
     // they appear once the background scan finishes (see the LaunchedEffect in Guide).
-    for (c in GuideCollections.list) {
+    for (c in colls) {
         val items = GuideCollectionLogic.itemsOfCached(c, allF, all)
         if (items.isNotEmpty()) out.add(GuideCat("${c.emoji} ${c.name}".trim(), items, AIcon.Lists))
     }

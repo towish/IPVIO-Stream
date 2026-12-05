@@ -11,7 +11,12 @@ import java.text.Normalizer
  * Keyword collection for the TV guide: groups channels by words in the channel name or in the
  * provider category – e.g. all Québec channels, no matter which provider category they are in.
  * A keyword matches when a word starts with it ("rds" matches "RDS 2", not "Jailbirds";
- * "canal d" matches "Canal D"). Logic in [GuideCollectionLogic] (without Android, testable).
+ * "canal d" matches "Canal D"). Keywords of up to 3 letters must be the whole word or the word
+ * followed by digits ("ici" matches "ICI", not "ICIO"; "rds" matches "RDS2").
+ * Prefix "^" anchors a keyword to the first word ("^ca fr" matches "CA FR: TVA", not
+ * "UK: CA FR"); prefix "-" excludes, and an exclusion wins over every match ("-^us" drops
+ * any channel whose category starts with "US").
+ * Logic in [GuideCollectionLogic] (without Android, testable).
  */
 data class CollectionDef(
     val id: Int,
@@ -26,7 +31,8 @@ data class CollectionDef(
 /** Create, match and sort keyword collections (without Android, testable). */
 object GuideCollectionLogic {
     const val MAX_NAME = 40
-    const val MAX_KEYWORDS = 200
+    /** Length limit of a keyword field in the editor (the Quebec default alone is 200 characters). */
+    const val MAX_KEYWORDS = 400
 
     private val MARK = Regex("\\p{M}")
 
@@ -44,20 +50,57 @@ object GuideCollectionLogic {
 
     private fun words(folded: String): List<String> = folded.split(' ').filter { it.isNotEmpty() }
 
-    /**
-     * [keywordWords] match the text words when they appear in order, the first one as a word start:
-     * "rds" matches "RDS 2", "canal d" matches "Canal D", neither matches "Jailbirds".
-     */
-    fun matchesKeyword(textWords: List<String>, keywordWords: List<String>): Boolean {
-        if (keywordWords.isEmpty()) return false
-        for (i in textWords.indices) {
-            if (!textWords[i].startsWith(keywordWords[0])) continue
+    /** A parsed keyword: folded words, "^" = only at the first word, "-" = exclusion. */
+    data class Keyword(val words: List<String>, val anchored: Boolean, val exclude: Boolean)
+
+    /** Parse a keyword as typed ("-^ca en" = exclude names starting with "CA EN"). Folding drops "^" and "-" otherwise. */
+    fun parseKeyword(raw: String): Keyword {
+        var t = raw.trim()
+        val exclude = t.startsWith("-")
+        if (exclude) t = t.substring(1).trim()
+        val anchored = t.startsWith("^")
+        if (anchored) t = t.substring(1).trim()
+        return Keyword(words(fold(t)), anchored, exclude)
+    }
+
+    private fun parseAll(raw: List<String>): List<Keyword> = raw.map { parseKeyword(it) }.filter { it.words.isNotEmpty() }
+
+    /** Short keywords (up to 3 letters) only match the whole word or the word plus digits ("rds" → "rds2"). */
+    private fun firstWordHits(textWord: String, kw: String): Boolean {
+        if (!textWord.startsWith(kw)) return false
+        if (kw.length > 3 || textWord.length == kw.length) return true
+        for (i in kw.length until textWord.length) if (!textWord[i].isDigit()) return false
+        return true
+    }
+
+    /** [kw] matches the text words (word-start rule, short-word rule, "^" anchor). */
+    fun matches(textWords: List<String>, kw: Keyword): Boolean {
+        val k = kw.words
+        if (k.isEmpty()) return false
+        val last = if (kw.anchored) minOf(0, textWords.size - 1) else textWords.size - 1
+        for (i in 0..last) {
+            if (!firstWordHits(textWords[i], k[0])) continue
             var ok = true
-            for (j in 1 until keywordWords.size) {
-                if (i + j >= textWords.size || textWords[i + j] != keywordWords[j]) { ok = false; break }
+            for (j in 1 until k.size) {
+                if (i + j >= textWords.size || textWords[i + j] != k[j]) { ok = false; break }
             }
             if (ok) return true
         }
+        return false
+    }
+
+    /**
+     * Collection rule for one channel: no exclusion matches (name exclusions on the name words,
+     * category exclusions on the category words), and at least one inclusion matches.
+     */
+    private fun accepts(nw: List<String>, gw: () -> List<String>?, nk: List<Keyword>, gk: List<Keyword>): Boolean {
+        for (k in nk) if (k.exclude && matches(nw, k)) return false
+        var groupWords: List<String>? = null
+        var groupRead = false
+        fun g(): List<String>? { if (!groupRead) { groupWords = gw(); groupRead = true }; return groupWords }
+        for (k in gk) if (k.exclude) { val w = g() ?: continue; if (matches(w, k)) return false }
+        for (k in nk) if (!k.exclude && matches(nw, k)) return true
+        for (k in gk) if (!k.exclude) { val w = g() ?: continue; if (matches(w, k)) return true }
         return false
     }
 
@@ -65,15 +108,11 @@ object GuideCollectionLogic {
     fun defaultCollections(): List<CollectionDef> = listOf(
         CollectionDef(
             1, "Postes québécois", "⚜",
-            listOf("tva", "radio-canada", "ici", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d",
-                "super ecran", "canal vie", "evasion", "series", "addik", "teletoon", "tele toon", "yoopa",
-                "z tele", "prise", "meteo", "historia"),
-            listOf("quebec", "fr"), 0
+            QC_NAME_KEYWORDS, QC_GROUP_KEYWORDS, 0
         ),
         CollectionDef(
             2, "Sports Canada", "🇨🇦",
-            listOf("rds", "tsn", "sportsnet", "tva sports"),
-            listOf("ca sports"), 0
+            SPORTS_CA_NAME_KEYWORDS, SPORTS_CA_GROUP_KEYWORDS, 0
         ),
         CollectionDef(
             3, "NHL", "🏒",
@@ -117,17 +156,42 @@ object GuideCollectionLogic {
         )
     )
 
-    /** Name keywords of the first default collection as shipped before the 8K provider retune. */
-    private val OLD_QC_NAME_KEYWORDS = listOf("tva", "radio-canada", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d")
-    private val OLD_QC_GROUP_KEYWORDS = listOf("quebec")
+    /**
+     * Quebec defaults (T-110): every "CA FR:" channel by its prefix, the station names for the
+     * French "CA:" copies, "CA EN:" copies excluded. In the category: the "CA| … FR" groups,
+     * but never a US / UK group or a pay-per-view group ("series" alone pulled in 86 US/UK
+     * series channels, the group word "fr" 6 separator lines).
+     */
+    private val QC_NAME_KEYWORDS = listOf("^ca fr", "tva", "radio-canada", "ici", "tele-quebec", "noovo", "lcn", "rdi", "rds",
+        "canal d", "super ecran", "canal vie", "evasion", "series", "addik", "teletoon", "tele toon", "yoopa",
+        "z tele", "prise", "meteo", "historia", "cinepop", "-^ca en")
+    private val QC_GROUP_KEYWORDS = listOf("quebec", "fr", "-^us", "-^uk", "-ppv")
+    /** Sports Canada (T-110): US / UK groups excluded (US regional Sportsnet channels). */
+    private val SPORTS_CA_NAME_KEYWORDS = listOf("rds", "tsn", "sportsnet", "tva sports")
+    private val SPORTS_CA_GROUP_KEYWORDS = listOf("ca sports", "-^us", "-^uk")
+
+    /** Earlier shipped keyword sets per default collection id (name keywords to group keywords). */
+    private val SHIPPED_KEYWORDS: Map<Int, List<Pair<List<String>, List<String>>>> = mapOf(
+        1 to listOf(
+            // Before the 8K retune
+            listOf("tva", "radio-canada", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d") to listOf("quebec"),
+            // T-038
+            listOf("tva", "radio-canada", "ici", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d",
+                "super ecran", "canal vie", "evasion", "series", "addik", "teletoon", "tele toon", "yoopa",
+                "z tele", "prise", "meteo", "historia") to listOf("quebec", "fr")
+        ),
+        2 to listOf(
+            listOf("rds", "tsn", "sportsnet", "tva sports") to listOf("ca sports")
+        )
+    )
 
     /**
      * Upgrade a stored list that only has the first default collection (Quebec, id 1)
      * with the sports collections added later (ids 2+). Lists the user already edited
      * (Quebec deleted, or a collection with id >= 2 present) are left alone.
-     * A Quebec collection still carrying the exact old default keywords gets the retuned
-     * keyword set (the new provider names its channels differently: "ICI Télévision",
-     * "Super Écran" in a cinema category, French groups without "quebec" in the name).
+     * A default collection (Quebec, Sports Canada) still carrying the exact keywords of an
+     * earlier release gets the current set (T-038: new provider names; T-110: anchors and
+     * exclusions against US/UK false hits). Keywords the user changed are never touched.
      */
     fun migrateDefaults(list: List<CollectionDef>): List<CollectionDef> {
         val defaults = defaultCollections()
@@ -137,11 +201,17 @@ object GuideCollectionLogic {
         val isDefaultSet = list.map { it.id } == defaults.map { it.id } &&
             list.zip(defaults).all { (a, b) -> a.id == 1 || (a.name == b.name && a.emoji == b.emoji) }
         var out = list
-        val qc = out.firstOrNull { it.id == 1 }
-        if (qc != null && (list.size == 1 || isDefaultSet) &&
-            qc.nameKeywords == OLD_QC_NAME_KEYWORDS && qc.groupKeywords == OLD_QC_GROUP_KEYWORDS) {
-            val fresh = defaults.first { it.id == 1 }
-            out = out.map { if (it.id == 1) it.copy(nameKeywords = fresh.nameKeywords, groupKeywords = fresh.groupKeywords) else it }
+        val qcAlone = list.size == 1 && list[0].id == 1
+        if (qcAlone || isDefaultSet) {
+            var changed = false
+            val upgraded = out.map { c ->
+                val old = SHIPPED_KEYWORDS[c.id] ?: return@map c
+                if (old.none { (n, g) -> c.nameKeywords == n && c.groupKeywords == g }) return@map c
+                val fresh = defaults.first { it.id == c.id }
+                changed = true
+                c.copy(nameKeywords = fresh.nameKeywords, groupKeywords = fresh.groupKeywords)
+            }
+            if (changed) out = upgraded
         }
         if (out.size == 1 && out[0].id == 1) return out + defaults.drop(1)
         return out
@@ -162,16 +232,10 @@ object GuideCollectionLogic {
 
     /** Channels of the collection, in its sort order (name A–Z, or playlist order). Empty without keywords. */
     fun itemsOf(c: CollectionDef, all: List<Item>): List<Item> {
-        val nk = c.nameKeywords.map { words(fold(it)) }.filter { it.isNotEmpty() }
-        val gk = c.groupKeywords.map { words(fold(it)) }.filter { it.isNotEmpty() }
-        if (nk.isEmpty() && gk.isEmpty()) return emptyList()
-        val l = all.filter { item ->
-            val nw = words(fold(item.title))
-            if (nk.any { matchesKeyword(nw, it) }) return@filter true
-            if (gk.isEmpty()) return@filter false
-            val gw = words(fold(item.group))
-            gk.any { matchesKeyword(gw, it) }
-        }
+        val nk = parseAll(c.nameKeywords)
+        val gk = parseAll(c.groupKeywords)
+        if ((nk + gk).none { !it.exclude }) return emptyList()
+        val l = all.filter { item -> accepts(words(fold(item.title)), { words(fold(item.group)) }, nk, gk) }
         return if (c.sort == 1) l else l.sortedBy { fold(it.title) }
     }
 
@@ -179,20 +243,32 @@ object GuideCollectionLogic {
     // Matching folds every channel title (Normalizer + regex) – on a list of 16,000 channels
     // that blocks the main thread for seconds at guide open, until Android kills the app.
     // So the folds are built once per list off the main thread, and the guide opens at once
-    // (without collections); the collections appear when the scan finishes.
+    // (without collections); the collections appear when the scan finishes (T-108: the
+    // categories themselves are built off the main thread as well).
 
-    /** Folded words per channel id, folded title for sorting, folded words per provider group. */
-    private var cacheList: List<Item>? = null
-    private val titleWords = HashMap<String, List<String>>()
-    private val titleFolded = HashMap<String, String>()
-    private val groupWords = HashMap<String, List<String>>()
+    /**
+     * Folded words per channel id, folded title for sorting, folded words per provider group – built for one
+     * list. T-108: one immutable snapshot swapped in at the end (the guide now reads it off the main thread too,
+     * so a rebuild must never clear maps under a running scan), plus the results per collection for that list.
+     */
+    private class FoldCache(
+        val list: List<Item>,
+        val titleWords: Map<String, List<String>>,
+        val titleFolded: Map<String, String>,
+        val groupWords: Map<String, List<String>>
+    ) {
+        /** Collection results when matched against the whole [list] (the usual case: no "guide only" filter). */
+        val results = java.util.concurrent.ConcurrentHashMap<CollectionDef, List<Item>>()
+    }
+
+    @Volatile private var cache: FoldCache? = null
 
     /** True when the fold cache was built for this exact list. */
-    fun cacheReady(all: List<Item>): Boolean = cacheList === all
+    fun cacheReady(all: List<Item>): Boolean = cache?.list === all
 
     /** Build the fold cache for [all]. Heavy: run off the main thread. Safe to call again. */
     fun buildCache(all: List<Item>) {
-        if (cacheList === all) return
+        if (cache?.list === all) return
         val tw = HashMap<String, List<String>>(all.size)
         val tf = HashMap<String, String>(all.size)
         val gw = HashMap<String, List<String>>()
@@ -202,30 +278,29 @@ object GuideCollectionLogic {
             tf[it.id] = f
             if (!gw.containsKey(it.group)) gw[it.group] = words(fold(it.group))
         }
-        titleWords.clear(); titleWords.putAll(tw)
-        titleFolded.clear(); titleFolded.putAll(tf)
-        groupWords.clear(); groupWords.putAll(gw)
-        cacheList = all
+        cache = FoldCache(all, tw, tf, gw)
     }
 
     /**
      * Channels of the collection, using the fold cache ([buildCache] first).
      * Empty when the cache is not ready for [all]: the guide opens without the
      * collections first, they appear once the background scan finishes.
+     * Matching all of [all] is remembered per collection until the list changes (T-108).
      */
     fun itemsOfCached(c: CollectionDef, items: List<Item>, all: List<Item>): List<Item> {
-        if (cacheList !== all) return emptyList()
-        val nk = c.nameKeywords.map { words(fold(it)) }.filter { it.isNotEmpty() }
-        val gk = c.groupKeywords.map { words(fold(it)) }.filter { it.isNotEmpty() }
-        if (nk.isEmpty() && gk.isEmpty()) return emptyList()
+        val fc = cache
+        if (fc == null || fc.list !== all) return emptyList()
+        if (items === all) fc.results[c]?.let { return it }
+        val nk = parseAll(c.nameKeywords)
+        val gk = parseAll(c.groupKeywords)
+        if ((nk + gk).none { !it.exclude }) return emptyList()
         val l = items.filter { item ->
-            val nw = titleWords[item.id] ?: return@filter false
-            if (nk.any { matchesKeyword(nw, it) }) return@filter true
-            if (gk.isEmpty()) return@filter false
-            val gw = groupWords[item.group] ?: return@filter false
-            gk.any { matchesKeyword(gw, it) }
+            val nw = fc.titleWords[item.id] ?: return@filter false
+            accepts(nw, { fc.groupWords[item.group] }, nk, gk)
         }
-        return if (c.sort == 1) l else l.sortedBy { titleFolded[it.id] ?: "" }
+        val out = if (c.sort == 1) l else l.sortedBy { fc.titleFolded[it.id] ?: "" }
+        if (items === all) fc.results[c] = out
+        return out
     }
 
     /** Text form: one line per collection "id TAB emoji TAB name TAB nameKw,nameKw TAB groupKw,groupKw TAB sort". */

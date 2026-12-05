@@ -219,6 +219,8 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
     LaunchedEffect(showChannels) { if (!showChannels) pickSecond = false }
     var showCats by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
+    /** T-111: quick guide (OK while watching live, see [QuickGuide]). */
+    var showQuick by remember { mutableStateOf(false) }
     // Started from Live TV via "TV guide": show the guide immediately
     LaunchedEffect(Unit) { if (AppNav.openGuide) { AppNav.openGuide = false; if (req.live) { controls = false; showGuide = true } } }
     var inHeader by remember { mutableStateOf(false) }
@@ -294,6 +296,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
     val chanFocus = remember { FocusRequester() }
     val catsFocus = remember { FocusRequester() }
     val guideFocus = remember { FocusRequester() }
+    val quickFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
     val liveFirst = remember { FocusRequester() }
     remember { PlayerButtonPrefs.init(ctx); 0 }   // T-062: chosen buttons of the live controls
@@ -685,6 +688,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
             panel != Panel.NONE -> closePanel()
             // Guide: own back step (show → channel → category → close)
             showGuide -> GuideBack.handler?.invoke() ?: run { showGuide = false }
+            showQuick -> showQuick = false
             showCats -> showCats = false
             showChannels -> showChannels = false
             controls -> controls = false
@@ -1034,7 +1038,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
         }
     }
     LaunchedEffect(controls) { if (!controls) { lastPanel = Panel.NONE; focusSeek = false; ctrlLabel = "" } }
-    LaunchedEffect(controls, panel, showChannels, showCats, showGuide) {
+    LaunchedEffect(controls, panel, showChannels, showCats, showGuide, showQuick) {
         delay(40)
         // Focus is tried up to 6 times: lists sometimes need a moment until the target is drawn.
         // Without focus the keys would go nowhere and the list seems "stuck".
@@ -1043,6 +1047,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                 when {
                     panel != Panel.NONE -> panelFocus.requestFocus()
                     showGuide -> guideFocus.requestFocus()
+                    showQuick -> quickFocus.requestFocus()
                     showChannels && showCats -> catsFocus.requestFocus()
                     showChannels -> chanFocus.requestFocus()
                     controls -> (if (lastPanel != Panel.NONE) btn.getValue(lastPanel) else if (focusSeek && !cur.live) seekFocus else firstFocus).requestFocus()
@@ -1060,6 +1065,11 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
     LaunchedEffect(showGuide) {
         if (showGuide) snapshotFlow { interact }.collectLatest { delay(180_000); showGuide = false }
     }
+    LaunchedEffect(showQuick) {
+        if (showQuick) snapshotFlow { interact }.collectLatest { delay(QuickGuideLogic.AUTO_CLOSE_MS); showQuick = false }
+    }
+    // Another overlay opens (side menu, full guide, a panel, the controls): the quick guide steps aside
+    LaunchedEffect(showChannels, showGuide, panel, controls) { if (showChannels || showGuide || panel != Panel.NONE || controls) showQuick = false }
     LaunchedEffect(showChannels) { if (!showChannels) inHeader = false }
     LaunchedEffect(sleepAt) {
         if (sleepAt > 0L) {
@@ -1108,7 +1118,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                 if (e.key == Key.Back) {
                     // T-035: holding Back (key repeat) switches the cinema mode instead of going back
                     if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0 && !backHeld &&
-                        panel == Panel.NONE && !showChannels && !showGuide && !controls) {
+                        panel == Panel.NONE && !showChannels && !showGuide && !showQuick && !controls) {
                         backHeld = true
                         cinema = !cinema
                         flash = Flash(null, if (cinema) "Kinomodus an" else "Kinomodus aus")
@@ -1154,7 +1164,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                     k == Key.MediaPrevious && cur.archive != null -> { val ch = curItem; val pv = archPrev; if (ch != null && pv != null) playArchive(ch, pv); true }
                     k == Key.MediaNext && !cur.live && hasNext -> { playEpisode(epList[epIdx + 1]); true }
                     k == Key.MediaPrevious && !cur.live && hasPrev -> { playEpisode(epList[epIdx - 1]); true }
-                    cur.live && panel == Panel.NONE && !showChannels && !showGuide && digitOf(k) >= 0 -> {
+                    cur.live && panel == Panel.NONE && !showChannels && !showGuide && !showQuick && digitOf(k) >= 0 -> {
                         val d = digitOf(k)
                         if (digitBuf.isEmpty() && d == 0) lastChannel()
                         // 5 digits: channels without a Bell slot are numbered from 1000 up (T-029)
@@ -1170,7 +1180,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                         true
                     }
                     cur.live && digitBuf.isNotEmpty() && (k == Key.DirectionCenter || k == Key.Enter) -> { commitDigits(); true }
-                    controls || panel != Panel.NONE || showChannels || showGuide -> false
+                    controls || panel != Panel.NONE || showChannels || showGuide || showQuick -> false
                     else -> when (k) {
                         Key.DirectionLeft -> { if (cur.live) openChannels() else stepSeek(-1); true }
                         Key.DirectionRight -> { if (cur.live) { controls = false; showGuide = true } else stepSeek(1); true }
@@ -1178,7 +1188,8 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                             val seg = activeSeg
                             if (showNextCard) { playEpisode(epList[epIdx + 1]); true }
                             else if (seg != null && segVisible) { skipSeg(seg); true }
-                            else if (cur.live) { controls = true; true }
+                            // T-111: OK opens the quick guide (setting "OK öffnet den Schnellguide"; off = controls as before)
+                            else if (cur.live) { if (LiveSettings.quickOk && !Boomer.enabled) showQuick = true else controls = true; true }
                             // Like YouTube, Netflix & co.: during/shortly after seeking, OK confirms the target position and keeps playing
                             // instead of pausing (that happened because one wants to "confirm" the seek).
                             else if (scrubTarget >= 0) {
@@ -1729,6 +1740,16 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                 if (pickSecond) { pickSecond = false; second = item; showChannels = false; showCats = false }
                 else switchTo(item, list)
             }
+        }
+
+        if (showQuick) {
+            QuickGuide(
+                liveAll.ifEmpty { zapSrc }, cur.itemId, quickFocus,
+                onInteract = { interact = System.currentTimeMillis() },
+                onTune = { ch, src -> showQuick = false; switchTo(ch, src) },
+                onLastChannel = { showQuick = false; lastChannel() },
+                onClose = { showQuick = false }
+            )
         }
 
         if (showGuide) {

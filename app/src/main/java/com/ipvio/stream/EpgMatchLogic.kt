@@ -14,19 +14,47 @@ object EpgMatchLogic {
     private val MARKS = Regex("""\p{Mn}+""")
     // Language or country tag at the start: "DE: ", "DE | ", "[DE] ", "|DE| ", "DE - "
     private val LEAD = Regex("""^\W*[A-Za-z]{2,4}\s*(?:[\])|:]|\s[-–])\s*""")
+    // T-109: one to three upper-case tags before ":" or "|": "CA FR: ", "CA: ", "UK| " (country and language together)
+    private val TAGS = Regex("""^\W*((?:[A-Z]{2,3}\s+){0,2}[A-Z]{2,3})\s*[:|]\s*""")
+    /** Country tags that are no language for [LangTagLogic] (CA is deliberately none there) but lead channel names. */
+    private val COUNTRY_TAGS = setOf("CA", "US", "UK", "GB", "IE", "AU", "NZ", "QC")
+    private val WS = Regex("""\s+""")
     // Quality and technical words that are not part of the channel name
     private val TECH = Regex("""\b(?:uhd|fhd|hd|sd|4k|8k|hevc|h\.?26[45]|1080[pi]?|720p?|2160p?|50fps|60fps|raw|backup|vip|multi)\b""")
     private val NON_ALNUM = Regex("""[^\p{L}\p{N}+]+""")
     // Ending of a guide ID: country ".de", ".uk", a variant "@HD", or both
     private val ID_END = Regex("""(?:@[^.]*)?(?:\.[a-z]{2,3})?(?:@[^.]*)?$""")
 
-    /** Comparison form of a channel name: no language tag, no quality words, no accents, no punctuation ("+1" stays). */
+    /** T-109: leading country / language tags of a name and where the name starts ("CA FR: TVA HD" → [CA, FR], 7); null = none. */
+    private fun leadTags(name: String): Pair<List<String>, Int>? {
+        val m = TAGS.find(name) ?: return null
+        val tags = m.groupValues[1].split(WS)
+        if (tags.any { it !in COUNTRY_TAGS && LangTagLogic.detect(it) == null }) return null
+        if (m.range.last + 1 >= name.length) return null
+        return tags to (m.range.last + 1)
+    }
+
+    /** T-109: country of a leading tag ("CA FR: TVA" → "ca", "UK: BBC One" → "uk"), null = none. */
+    fun leadCountry(name: String?): String? {
+        if (name.isNullOrBlank()) return null
+        return leadTags(name.trim())?.first?.firstOrNull { it in COUNTRY_TAGS }?.lowercase()
+    }
+
+    /**
+     * Comparison form of a channel name: no language or country tag, no quality words, no accents, no punctuation
+     * ("+1" stays). T-109: also "CA FR: " / "CA: " tags, and NFKD so the superscript tags of some providers
+     * ("BBC ONE ᴴᴰ", "ᴿᴬᵂ ⁶⁰ᶠᵖˢ") become plain letters and drop out with the other quality words.
+     */
     fun normName(name: String?): String {
         if (name.isNullOrBlank()) return ""
         var t = name.trim()
-        val m = LEAD.find(t)
-        if (m != null && LangTagLogic.detect(m.value) != null && m.range.last + 1 < t.length) t = t.substring(m.range.last + 1)
-        t = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD).replace(MARKS, "")
+        val tags = leadTags(t)
+        if (tags != null) t = t.substring(tags.second)
+        else {
+            val m = LEAD.find(t)
+            if (m != null && LangTagLogic.detect(m.value) != null && m.range.last + 1 < t.length) t = t.substring(m.range.last + 1)
+        }
+        t = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFKD).replace(MARKS, "").lowercase()
             .replace("&", " and ").replace("ß", "ss")
         t = t.replace(TECH, " ")
         return t.replace(NON_ALNUM, "").trim()
@@ -58,12 +86,21 @@ object EpgMatchLogic {
             "de" -> country in setOf("at", "ch")
             "pt" -> country == "br"
             "es" -> country == "mx"
+            // T-109: French-language channels of Québec carry Canadian guide IDs ("tva.ca")
+            "fr" -> country == "ca"
             else -> false
         }
     }
 
     /** A live channel of the playlist as far as matching needs it. */
-    class Channel(val id: String, val name: String, val tvgId: String?, val lang: String?)
+    class Channel(val id: String, val name: String, val tvgId: String?, val lang: String?) {
+        /** T-109: country of the name's leading tag ("CA FR: TVA" → "ca"), the tie-break between same-named guide channels. */
+        val country: String? = leadCountry(name)
+    }
+
+    private fun sameCountry(idCountry: String?, tag: String?): Boolean =
+        idCountry != null && tag != null && (idCountry == tag || (idCountry in UK_GB && tag in UK_GB))
+    private val UK_GB = setOf("uk", "gb")
 
     /**
      * Result: [redirect] = tvg-id (lower case) that is not in the guide → guide ID to use for it;
@@ -88,10 +125,15 @@ object EpgMatchLogic {
             normId(gl).takeIf { it.isNotEmpty() }?.let { byNormId.getOrPut(it) { HashSet() }.add(gl) }
             for (n in names) normName(n).takeIf { it.isNotEmpty() }?.let { byName.getOrPut(it) { HashSet() }.add(gl) }
         }
-        fun pick(cands: Set<String>?, lang: String?): String? = when {
-            cands.isNullOrEmpty() -> null
-            cands.size == 1 -> cands.first()
-            else -> cands.filter { countryFits(idCountry(it), lang) }.singleOrNull()
+        // A name used by several guide channels: the one whose country fits the language; T-109: several fit
+        // (or none) → the one with the country of the name's tag ("CA FR: TVA" → "tva.ca", not "tva.fr")
+        fun pick(cands: Set<String>?, lang: String?, country: String?): String? {
+            if (cands.isNullOrEmpty()) return null
+            if (cands.size == 1) return cands.first()
+            val fits = cands.filter { countryFits(idCountry(it), lang) }
+            if (fits.size == 1) return fits[0]
+            if (country == null) return null
+            return (fits.ifEmpty { cands.toList() }).filter { sameCountry(idCountry(it), country) }.singleOrNull()
         }
         val redirect = HashMap<String, String>()
         val byItem = HashMap<String, String>()
@@ -99,11 +141,11 @@ object EpgMatchLogic {
             val tid = ch.tvgId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
             if (tid != null) {
                 if (tid in ids || tid in done || tid in redirect) continue
-                val hit = pick(byNormId[normId(tid)], ch.lang) ?: pick(byName[normName(ch.name)], ch.lang) ?: continue
+                val hit = pick(byNormId[normId(tid)], ch.lang, ch.country) ?: pick(byName[normName(ch.name)], ch.lang, ch.country) ?: continue
                 redirect[tid] = hit
             } else {
                 if (ch.id in done) continue
-                val hit = pick(byName[normName(ch.name)], ch.lang) ?: continue
+                val hit = pick(byName[normName(ch.name)], ch.lang, ch.country) ?: continue
                 byItem[ch.id] = hit
             }
         }

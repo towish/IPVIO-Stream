@@ -51,4 +51,19 @@ class LiveDedupLogicTest {
         val all = listOf(ch("a", "CA FR: RDS"), ch("b", "CA FR: RDS HD", quality = "HD"), m)
         assertEquals(listOf("b", "m1"), LiveDedupLogic.apply(all).map { it.id })
     }
+
+    @Test fun keptCopyInheritsTheGuideIdOfADroppedCopy() {
+        // T-109: the HD copy wins on quality, the plain copy carries the guide ID (8K list: "CA FR: TVA")
+        val all = listOf(
+            ch("plain", "CA FR: TVA", tvgId = "tva.ca"),
+            ch("hd", "CA FR: TVA HD", quality = "HD")
+        )
+        val out = LiveDedupLogic.apply(all)
+        assertEquals(listOf("hd"), out.map { it.id })
+        assertEquals("tva.ca", out[0].tvgId)
+        // A kept copy with its own ID keeps it; other channels get nothing
+        val own = LiveDedupLogic.apply(listOf(ch("a", "CA FR: RDS", tvgId = "rds.ca"), ch("b", "CA FR: RDS HD", quality = "HD", tvgId = "rdshd.ca"),
+            ch("c", "CA FR: LCN HD", quality = "HD")))
+        assertEquals(listOf("rdshd.ca", null), own.map { it.tvgId })
+    }
 }

@@ -427,7 +427,9 @@ private fun InfoBar(focus: androidx.compose.runtime.State<Item?>, modifier: Modi
         EpgFull.peek(fc)?.let { value = it; return@produceState }
         kotlinx.coroutines.delay(250)
         while (LiveHold.active()) kotlinx.coroutines.delay(100)
-        value = EpgFull.get(fc)
+        // T-108: the bar shows only now and next: the short EPG (XMLTV, else get_short_epg with 8 entries) instead of
+        // the full table of the channel (get_simple_data_table: days of shows, Base64-decoded on the Fire TV Stick)
+        value = Epg.now(fc)
     }
     Box(modifier.fillMaxHeight().padding(horizontal = 28.dp, vertical = 28.dp), contentAlignment = Alignment.BottomCenter) {
         if (fc == null) return@Box

@@ -55,4 +55,29 @@ class EpgMatchLogicTest {
         val r = EpgMatchLogic.match(listOf(ch("2", "ZDF")), mapOf("zdf.de" to listOf("ZDF")), done = setOf("2"))
         assertTrue(r.byItem.isEmpty())
     }
+
+    @Test fun countryAndLanguageTagsAreStripped() {
+        // T-109: the 8K provider writes "CA FR: " and "CA: " (CA is no language), superscript quality tags
+        assertEquals("tva", EpgMatchLogic.normName("CA FR: TVA HD"))
+        assertEquals("tvasports", EpgMatchLogic.normName("CA: TVA SPORTS"))
+        assertEquals("bbcone", EpgMatchLogic.normName("UK: BBC ONE ᴴᴰ"))
+        assertEquals("bbcone", EpgMatchLogic.normName("UK: BBC ONE ᴿᴬᵂ ⁶⁰ᶠᵖˢ"))
+        // Not a tag: an upper-case word that is no country or language stays part of the name
+        assertEquals("tsnthegame", EpgMatchLogic.normName("TSN: THE GAME"))
+        assertEquals("ca", EpgMatchLogic.leadCountry("CA FR: TVA"))
+        assertEquals("uk", EpgMatchLogic.leadCountry("UK| BBC One"))
+        assertNull(EpgMatchLogic.leadCountry("TVA"))
+    }
+
+    @Test fun frenchChannelsTakeCanadianIdsAndTheTagBreaksTies() {
+        assertTrue(EpgMatchLogic.countryFits("ca", "fr"))
+        // Only a Canadian ID: fits French now
+        val one = EpgMatchLogic.match(listOf(ch("t", "CA FR: TVA HD", lang = "fr")), mapOf("tva.ca" to listOf("TVA"), "tva.be" to listOf("TVA")))
+        assertEquals("tva.ca", one.byItem["t"])
+        // French and Canadian ID both fit French: the name's tag "CA" decides
+        val two = EpgMatchLogic.match(listOf(ch("t", "CA FR: TV5", lang = "fr"), ch("f", "TV5", lang = "fr")),
+            mapOf("tv5.ca" to listOf("TV5"), "tv5.fr" to listOf("TV5")))
+        assertEquals("tv5.ca", two.byItem["t"])
+        assertNull(two.byItem["f"])   // no tag: still ambiguous, no program rather than a wrong one
+    }
 }

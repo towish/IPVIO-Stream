@@ -54,6 +54,8 @@ object SettingsReset {
                 LiveSettings.setRecPad(ctx, 3)
                 LiveSettings.setUpIsNext(ctx, false)
                 LiveSettings.setGenres(ctx, true)
+                LiveSettings.setQuickOk(ctx, true)
+                LiveSettings.setQuickLive(ctx, false)
                 Reminders.setLead(ctx, DEFAULT_REMINDER_LEAD_MIN)
                 PlayerButtonPrefs.reset(ctx)
             }

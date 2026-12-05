@@ -47,4 +47,31 @@ class GuideGridLogicTest {
         assertEquals(1, GuideGridLogic.linesThatFit(10f, 19f))
         assertEquals(1, GuideGridLogic.linesThatFit(10f, 0f))
     }
+
+    @Test fun preloadOrderRingsAroundTheCurrentChannel() {
+        assertEquals(listOf(5, 6, 4, 7, 3), GuideGridLogic.preloadOrder(100, 5, 2))
+        // At the edges only the existing side, never more than 2 × radius + 1 rows
+        assertEquals(listOf(0, 1, 2), GuideGridLogic.preloadOrder(100, 0, 2))
+        assertEquals(listOf(2, 1, 0), GuideGridLogic.preloadOrder(3, 2, 5))
+        assertEquals(25, GuideGridLogic.preloadOrder(18_000, 9_000, GuideGridLogic.PRELOAD_RADIUS).size)
+        assertTrue(GuideGridLogic.preloadOrder(0, 0, 12).isEmpty())
+    }
+
+    /** Category stand-in: kind "all" / "coll" / "group" and channel ids. */
+    private data class Cat(val kind: String, val ids: Set<String>)
+
+    @Test fun defaultCategoryPrefersCollectionThenGroup() {
+        fun pick(cats: List<Cat>, cur: String) =
+            GuideGridLogic.defaultCategory(cats, { it.kind == "coll" }, { it.kind == "group" }, { cur in it.ids })
+        val cats = listOf(
+            Cat("all", setOf("tva", "cnn", "bbc")),
+            Cat("coll", setOf("rds")),
+            Cat("coll", setOf("tva", "rds")),
+            Cat("group", setOf("tva")),
+            Cat("group", setOf("cnn"))
+        )
+        assertEquals(2, pick(cats, "tva"))   // its collection, even though the group is smaller
+        assertEquals(4, pick(cats, "cnn"))   // no collection: its provider group
+        assertEquals(0, pick(cats, "bbc"))   // nowhere else: first category
+    }
 }

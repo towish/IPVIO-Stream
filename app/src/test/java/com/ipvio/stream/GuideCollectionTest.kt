@@ -217,3 +217,92 @@ class GuideCollection8kTest {
         assertEquals(listOf("tva"), out.first { it.id == 1 }.nameKeywords)
     }
 }
+
+/** T-110: "^" anchor, "-" exclusion, short-keyword rule, and the retuned Quebec / Sports Canada defaults. */
+class GuideCollectionKeywordTest {
+    private fun ch(id: String, title: String, group: String) = Item(id, Kind.LIVE, title, null, "http://x/$id", null, group)
+    private val defs = GuideCollectionLogic.defaultCollections().associateBy { it.id }
+    private fun hits(c: CollectionDef, vararg items: Item) = GuideCollectionLogic.itemsOf(c, items.toList()).map { it.id }.sorted()
+
+    @Test fun parseKeywordReadsPrefixes() {
+        assertEquals(GuideCollectionLogic.Keyword(listOf("ca", "en"), anchored = true, exclude = true), GuideCollectionLogic.parseKeyword(" -^CA EN "))
+        assertEquals(GuideCollectionLogic.Keyword(listOf("radio", "canada"), anchored = false, exclude = false), GuideCollectionLogic.parseKeyword("radio-canada"))
+        assertEquals(GuideCollectionLogic.Keyword(listOf("ppv"), anchored = false, exclude = true), GuideCollectionLogic.parseKeyword("-ppv"))
+    }
+
+    @Test fun anchorOnlyMatchesTheFirstWords() {
+        val c = CollectionDef(9, "A", "", listOf("^ca fr"), emptyList(), 0)
+        assertEquals(listOf("1"), hits(c, ch("1", "CA FR: TVA HD", "X"), ch("2", "UK: CA FR TEST", "X"), ch("3", "CA: TVA", "X")))
+    }
+
+    @Test fun shortKeywordIsAWholeWordOrWordPlusDigits() {
+        val c = CollectionDef(9, "S", "", listOf("ici", "rds"), emptyList(), 0)
+        assertEquals(listOf("1", "2", "3"), hits(c, ch("1", "ICI RDI", "X"), ch("2", "RDS2", "X"), ch("3", "RDS Info", "X"),
+            ch("4", "ICIO", "X"), ch("5", "RDSX", "X")))
+        // Longer keywords keep the word-start rule
+        val l = CollectionDef(9, "L", "", listOf("sportsnet"), emptyList(), 0)
+        assertEquals(listOf("1"), hits(l, ch("1", "SPORTSNET360", "X")))
+    }
+
+    @Test fun exclusionWinsOverEveryMatch() {
+        val c = CollectionDef(9, "E", "", listOf("series", "-^ca en"), listOf("fr", "-^us"), 0)
+        assertEquals(listOf("1"), hits(c,
+            ch("1", "CA FR: SERIES+", "CA| GENERAL FR"),
+            ch("2", "CA EN: SERIES", "CA| GENERAL FR"),   // name exclusion
+            ch("3", "CA FR: CNN", "US| NEWS FR")))         // category exclusion
+        // Only exclusions: nothing to include
+        assertTrue(GuideCollectionLogic.itemsOf(CollectionDef(9, "X", "", listOf("-tva"), emptyList(), 0), listOf(ch("1", "RDS", "X"))).isEmpty())
+    }
+
+    @Test fun quebecDefaultDropsUsAndUkFalseHits() {
+        val qc = defs.getValue(1)
+        assertEquals(listOf("1", "2", "3", "4"), hits(qc,
+            ch("1", "CA FR: CINEPOP HD", "CA| CINEMA FR"),
+            ch("2", "CA: TVA SPORTS", "CA| SPORTS"),
+            ch("3", "CA FR: SERIES+ HD", "CA| GENERAL FR"),
+            ch("4", "CA: CINEPOP", "CA| CANADA"),
+            ch("5", "UK: BBC IPLAYER SERIES 5 ᴿᴬᵂ", "UK| BBC IPLAYER"),
+            ch("6", "US: SKY MIX SERIES", "US| ENTERTAINMENT"),
+            ch("7", "CA EN: TELETOON", "CA| CANADA"),
+            ch("8", "CA EN: ICI EXPLORA", "CA| CANADA"),
+            ch("9", "US: HISTORIAN", "US| DOCS"),
+            ch("10", "CA FR: RDS PPV 1", "CA| PPV FR")))
+    }
+
+    @Test fun sportsCanadaDropsUsRegionalSportsnet() {
+        val sc = defs.getValue(2)
+        assertEquals(listOf("1", "2"), hits(sc,
+            ch("1", "CA: SPORTSNET ONE", "CA| SPORTS"),
+            ch("2", "CA FR: RDS 2", "CA| SPORTS FR"),
+            ch("3", "US: SPORTSNET PITTSBURGH", "US| SPORTS")))
+    }
+
+    @Test fun migrationUpgradesT038KeywordsOnAnUntouchedList() {
+        val t038 = CollectionDef(1, "Postes québécois", "⚜",
+            listOf("tva", "radio-canada", "ici", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d",
+                "super ecran", "canal vie", "evasion", "series", "addik", "teletoon", "tele toon", "yoopa",
+                "z tele", "prise", "meteo", "historia"), listOf("quebec", "fr"), 0)
+        val oldSports = defs.getValue(2).copy(nameKeywords = listOf("rds", "tsn", "sportsnet", "tva sports"), groupKeywords = listOf("ca sports"))
+        val stored = listOf(t038, oldSports) + GuideCollectionLogic.defaultCollections().drop(2)
+        val out = GuideCollectionLogic.migrateDefaults(stored)
+        assertEquals(GuideCollectionLogic.defaultCollections(), out)
+        // Idempotent: a second start keeps the same list (no save)
+        assertTrue(GuideCollectionLogic.migrateDefaults(out) === out)
+    }
+
+    @Test fun migrationKeepsEditedKeywordsAndEditedLists() {
+        val defaults = GuideCollectionLogic.defaultCollections()
+        // Sports Canada edited by the user: only Quebec is upgraded
+        val t038 = CollectionDef(1, "Postes québécois", "⚜",
+            listOf("tva", "radio-canada", "ici", "tele-quebec", "noovo", "lcn", "rdi", "rds", "canal d",
+                "super ecran", "canal vie", "evasion", "series", "addik", "teletoon", "tele toon", "yoopa",
+                "z tele", "prise", "meteo", "historia"), listOf("quebec", "fr"), 0)
+        val mySports = defaults[1].copy(nameKeywords = listOf("rds"), groupKeywords = emptyList())
+        val out = GuideCollectionLogic.migrateDefaults(listOf(t038, mySports) + defaults.drop(2))
+        assertEquals(defaults[0].nameKeywords, out[0].nameKeywords)
+        assertEquals(mySports, out[1])
+        // A list with an extra collection is never touched
+        val extended = listOf(t038) + defaults.drop(1) + CollectionDef(11, "Perso", "📺", listOf("x"), emptyList(), 0)
+        assertTrue(GuideCollectionLogic.migrateDefaults(extended) === extended)
+    }
+}
