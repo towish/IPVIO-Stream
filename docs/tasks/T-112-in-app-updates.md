@@ -48,4 +48,7 @@ for DubTvP).
 
 ## Status
 
-Implemented; CI build and on-device update (build N → N+1) to be verified.
+Implemented and live: build 82 (versionCode 1082) was the first to publish
+itself to the rolling release `dubtvp-latest` (update.json + APK, SHA-256
+matching). On-device update (build N → N+1 from inside the app) to be
+confirmed by the maintainer on the Fire TV Stick.
