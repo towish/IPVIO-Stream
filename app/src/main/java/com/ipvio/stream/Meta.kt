@@ -315,12 +315,16 @@ object MetaRepo {
         if (!enabled() || i.kind == Kind.LIVE) return null
         val k = key(i)
         memGet(k)?.let { return it }
+        val tv = i.kind == Kind.SERIES
+        // T-125: the provider sends the TMDB id with the title (Xtream "tmdb") — that record is exact,
+        // unlike the title search, which provider naming ("FR - Title (2026) (FR)") defeats often, and a
+        // title-search miss must not bury it: the id is tried before the stored miss.
+        if (i.tmdb > 0) byId(i, tv)?.let { memPut(k, it); save(ctx, k, it); return it }
         if (k in misses) return null
         load(ctx, k)?.let {
             if (it.tmdbId == -1) { misses.add(k); missTs[k] = System.currentTimeMillis(); dirty = true; return null }
             memPut(k, it); return it
         }
-        val tv = i.kind == Kind.SERIES
         val results = search(i, tv) ?: return null
         try {
             if (results.length() == 0) {
@@ -337,6 +341,20 @@ object MetaRepo {
             return m
         } catch (e: Exception) {
             return null
+        }
+    }
+
+    /** T-125: the TMDB record for the provider-sent id, fetched directly; null = unreachable or a different record. */
+    private suspend fun byId(i: Item, tv: Boolean): Meta? {
+        val body = get(
+            "https://api.themoviedb.org/3/${if (tv) "tv" else "movie"}/${i.tmdb}" +
+                "?api_key=${Config.TMDB_KEY}&language=${Lang.tmdb()}"
+        ) ?: return null
+        return try {
+            val o = JSONObject(body)
+            if (o.optInt("id") != i.tmdb) null else metaOf(o, tv)
+        } catch (e: Exception) {
+            null
         }
     }
 

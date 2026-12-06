@@ -101,13 +101,15 @@ object XtreamLogic {
         return sb.append(',').append(n).append('\n').append(movieUrl(a, id, f["container_extension"])).toString()
     }
 
-    /** A series from get_series (only what is needed for the episode list). */
-    data class Series(val id: String, val name: String, val cover: String?, val group: String)
+    /** A series from get_series (only what is needed for the episode list). T-125: the provider's TMDB id rides along. */
+    data class Series(val id: String, val name: String, val cover: String?, val group: String, val tmdb: Int = 0)
 
     fun seriesOf(f: Map<String, String>, cats: Map<String, String>): Series? {
         val id = idOf(f, "series_id") ?: return null
         val n = name(f["name"]).ifEmpty { return null }
-        return Series(id, n, attr(f["cover"]).takeIf { it.startsWith("http") }, group(f, cats))
+        // T-125: same TMDB id as the movies (field "tmdb" or "tmdb_id", digits only)
+        val tmdb = (f["tmdb"] ?: f["tmdb_id"])?.trim()?.takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } }?.toIntOrNull() ?: 0
+        return Series(id, n, attr(f["cover"]).takeIf { it.startsWith("http") }, group(f, cats), tmdb)
     }
 
     /** Ending of the placeholder address of a series whose episodes are only loaded on opening. */
@@ -123,6 +125,7 @@ object XtreamLogic {
         val sb = StringBuilder(160).append("#EXTINF:-1")
         s.cover?.let { sb.append(" tvg-logo=\"").append(it).append('"') }
         sb.append(" group-title=\"").append(attr(s.group)).append('"')
+        if (s.tmdb > 0) sb.append(" tmdb=\"").append(s.tmdb).append('"')
         sb.append(',').append(s.name).append(" S01E01")
         return sb.append('\n').append("${a.base}/series/${pathPart(a.user)}/${pathPart(a.pass)}/${s.id}.$LAZY_EXT").toString()
     }
@@ -181,6 +184,7 @@ object XtreamLogic {
         val sb = StringBuilder(160).append("#EXTINF:-1")
         s.cover?.let { sb.append(" tvg-logo=\"").append(it).append('"') }
         sb.append(" group-title=\"").append(attr(s.group)).append('"')
+        if (s.tmdb > 0) sb.append(" tmdb=\"").append(s.tmdb).append('"')
         sb.append(',').append(s.name).append(" S").append(season.toString().padStart(2, '0'))
             .append('E').append(num.toString().padStart(2, '0'))
         return sb.append('\n').append(episodeUrl(a, id, f["container_extension"])).toString()
