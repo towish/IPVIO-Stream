@@ -1224,11 +1224,11 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
             .focusable()
     ) {
         // ---------------------------------------------------------------- Video
-        // Aspect ratio (in the shrunken guide picture always "Fit"). Zoom: picture area larger than the screen, centered;
-        // 4:3: area in 4:3 aspect ratio, centered.
-        val am = if (showGuide) 0 else aspect
-        val videoMod = if (showGuide) Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 24.dp).size(width = 400.dp, height = 225.dp).clip(RoundedCornerShape(DS.RadiusM))
-        else when (am) {
+        // T-121: the full guide opens OVER the fullscreen picture (maintainer's G2 design) — the video is
+        // no longer shrunk into a 400 × 225 corner box while the guide is open.
+        // Zoom: picture area larger than the screen, centered; 4:3: area in 4:3 aspect ratio, centered.
+        val am = aspect
+        val videoMod = when (am) {
             3, 4 -> {
                 val z = if (am == 3) 1.15f else 1.33f
                 Modifier.fillMaxSize().layout { m, c ->
@@ -1248,7 +1248,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
             else -> Modifier.fillMaxSize()
         }
         // Area sized by the layout above: the view fills it exactly
-        val sized = !showGuide && am in 0..2 && videoAr > 0f
+        val sized = am in 0..2 && videoAr > 0f
         AndroidView(
             factory = { c ->
                 PlayerView(c).apply {
