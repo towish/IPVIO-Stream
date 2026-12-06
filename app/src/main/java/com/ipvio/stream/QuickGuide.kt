@@ -213,7 +213,9 @@ fun QuickGuide(
         // T-116 (maintainer's chosen mix): no band any more. A light veil on the left keeps the texts readable;
         // the filter rail of V4, the floating list with the white focus pill of V3 and the bare preview of V2
         // float over the picture, in the same glass language as the OK-menu dock (T-115).
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0x59000000), Color(0x33000000), Color.Transparent), startX = 0f, endX = 1050f)))
+        // T-122 (maintainer): a light filter behind the whole menu — the writing was lost in bright pictures.
+        // Same neutral tint as the full guide's veil, strong under the rail + list, gone at the right edge.
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xB305070C), Color(0x6605070C), Color(0x2605070C), Color.Transparent), startX = 0f, endX = 1500f)))
         Row(
             Modifier.align(Alignment.CenterStart).padding(start = 28.dp, end = 24.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)
