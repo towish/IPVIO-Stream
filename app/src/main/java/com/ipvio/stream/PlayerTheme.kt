@@ -3,6 +3,7 @@ package com.ipvio.stream
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Design values of the player. Same spacing and sizes everywhere so everything looks calm and even. */
 object PT {
@@ -37,3 +38,15 @@ object PT {
 
 /** Equal-width digits so clock times do not "jitter". */
 val TNUM = TextStyle(fontFeatureSettings = "tnum")
+
+/**
+ * T-119: THE button spec of the three player menus — OK dock, quick-guide rail, full-guide rail.
+ * One circle, one glass, one idle fill, everywhere. Focus = white circle (the buttons themselves),
+ * the applied filter / category = Accent1 red.
+ */
+val DockCircle = 21.dp   // T-120: halved on the maintainer's device verdict ("crissement trop gros")
+val DockIcon = 12.dp
+val DockEmoji = 11.sp
+val DockIdle = Color(0x1AFFFFFF)
+val DockGlass = Color(0x9E0B0E17)
+val DockGlassBorder = Color(0x2EFFFFFF)

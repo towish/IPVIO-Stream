@@ -14,7 +14,9 @@ import java.io.OutputStream
  * Version 4 (whole list, language at the front of each entry) and 3 (without language) are still read.
  */
 object PlaylistCacheIO {
-    const val VERSION = 5
+    /** 6 adds the provider's "added" date (#22) at the end of each entry; 3 to 5 are still read (date 0).
+     *  7 adds the provider's TMDB id (T-076) after the date; 3 to 6 are still read (id 0). */
+    const val VERSION = 7
     private const val MAX_STR = 1 shl 20      // 1 MB per text: anything larger can only be a corrupt file
     private const val MAX_COUNT = 2_000_000
 
@@ -57,7 +59,7 @@ object PlaylistCacheIO {
 
     private fun DataInputStream.head(url: String): Head? {
         val version = readInt()
-        if (version !in 3..5) return null
+        if (version !in 3..7) return null
         if (str() != url.trim()) return null
         val ne = count()
         val epg = ArrayList<String>(ne)
@@ -88,8 +90,9 @@ object PlaylistCacheIO {
     /**
      * Reads the cache; null if it belongs to a different address or has an unknown version. Damaged → exception.
      * [check] is called every 2,000 entries (memory guard, abort).
+     * [keepIds] = entries that are read anyway (favorites: they stay visible even when their language is hidden).
      */
-    fun read(input: InputStream, url: String, hidden: Set<String>, check: (() -> Unit)? = null): Cached? {
+    fun read(input: InputStream, url: String, hidden: Set<String>, check: (() -> Unit)? = null, keepIds: Set<String> = emptySet()): Cached? {
         val i = DataInputStream(input)
         val h = i.head(url) ?: return null
         val n = i.count()
@@ -97,7 +100,7 @@ object PlaylistCacheIO {
         val counts = HashMap<String, Int>()
         val items = ArrayList<Item>(if (hidden.isEmpty()) n else minOf(n, 4096))
         for (k in 0 until n) {
-            i.readItem(h.version, pool, hidden, counts)?.let { items.add(it) }
+            i.readItem(h.version, pool, hidden, counts, keepIds)?.let { items.add(it) }
             if (check != null && k % 2000 == 1999) check()
         }
         items.trimToSize()
@@ -144,16 +147,18 @@ object PlaylistCacheIO {
             writeInt(e.variants.size)
             for (v in e.variants) { str(v.url); str(v.label); str(v.quality); str(v.lang) }
         }
+        writeLong(i.added)
+        writeInt(i.tmdb)
     }
 
     /** Reads an entry; hidden languages return null (they are counted anyway). */
-    private fun DataInputStream.readItem(version: Int, pool: StringPool, hidden: Set<String>, counts: HashMap<String, Int>): Item? {
+    private fun DataInputStream.readItem(version: Int, pool: StringPool, hidden: Set<String>, counts: HashMap<String, Int>, keepIds: Set<String> = emptySet()): Item? {
         val id = str() ?: ""
         val kind = Kind.entries.getOrNull(readInt()) ?: throw IOException("Zwischenspeicher beschädigt")
         var lang: String? = if (version >= 4) pool.of(str() ?: LangTagLogic.UNKNOWN) else null
         if (lang != null) {
             counts[lang] = (counts[lang] ?: 0) + 1
-            if (LangTagLogic.hides(hidden, lang, kind)) { skipItemRest(); return null }
+            if (LangTagLogic.hides(hidden, lang, kind) && id !in keepIds) { skipItemRest(version); return null }
         }
         // Older caches: titles still with "&amp;" or "|EN|" – clean up while reading (fast, mostly unchanged)
         val rawTitle = str() ?: ""
@@ -179,18 +184,20 @@ object PlaylistCacheIO {
             }
             eps.add(Episode(season, num, et, eu, if (vars.size > 1) vars else emptyList(), eq))
         }
+        val added = if (version >= 6) readLong() else 0L
+        val tmdb = if (version >= 7) readInt() else 0
         if (lang == null) {
             lang = pool.of(LangTagLogic.of(group, rawTitle, kind == Kind.LIVE))
             counts[lang] = (counts[lang] ?: 0) + 1
-            if (LangTagLogic.hides(hidden, lang, kind)) return null
+            if (LangTagLogic.hides(hidden, lang, kind) && id !in keepIds) return null
         }
         return Item(
             id = id, kind = kind, title = title, year = if (y < 0) null else y, url = url, logo = logo,
-            group = group, episodes = EpisodeTable.of(eps, pool), quality = quality, tvgId = tvg, lang = lang
+            group = group, episodes = EpisodeTable.of(eps, pool), quality = quality, tvgId = tvg, lang = lang, added = added, tmdb = tmdb
         )
     }
 
-    private fun DataInputStream.skipItemRest() {
+    private fun DataInputStream.skipItemRest(version: Int) {
         skipStr(); readInt(); skipStr(); skipStr(); skipStr(); skipStr(); skipStr()   // title, year, URL, logo, category, quality, tvg-id
         val n = count()
         for (k in 0 until n) {
@@ -198,5 +205,7 @@ object PlaylistCacheIO {
             val vc = count()
             for (j in 0 until vc) { skipStr(); skipStr(); skipStr(); skipStr() }
         }
+        if (version >= 6) readLong()
+        if (version >= 7) readInt()
     }
 }

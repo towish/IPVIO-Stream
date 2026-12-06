@@ -94,20 +94,27 @@ object XtreamLogic {
         val sb = StringBuilder(160).append("#EXTINF:-1")
         attr(f["stream_icon"]).takeIf { it.startsWith("http") }?.let { sb.append(" tvg-logo=\"").append(it).append('"') }
         sb.append(" group-title=\"").append(attr(group(f, cats))).append('"')
+        // #22: the provider's "added" date (Unix seconds) for "Neu hinzugefügt"; only digits are written
+        f["added"]?.trim()?.takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } }?.let { sb.append(" added=\"").append(it).append('"') }
+        // T-076: the provider's TMDB id (digits only) so that the same film from several entries can be shown once
+        (f["tmdb"] ?: f["tmdb_id"])?.trim()?.takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } }?.let { sb.append(" tmdb=\"").append(it).append('"') }
         return sb.append(',').append(n).append('\n').append(movieUrl(a, id, f["container_extension"])).toString()
     }
 
-    /** A series from get_series (only what is needed for the episode list). */
-    data class Series(val id: String, val name: String, val cover: String?, val group: String)
+    /** A series from get_series (only what is needed for the episode list). T-125: the provider's TMDB id rides along. */
+    data class Series(val id: String, val name: String, val cover: String?, val group: String, val tmdb: Int = 0)
 
     fun seriesOf(f: Map<String, String>, cats: Map<String, String>): Series? {
         val id = idOf(f, "series_id") ?: return null
         val n = name(f["name"]).ifEmpty { return null }
-        return Series(id, n, attr(f["cover"]).takeIf { it.startsWith("http") }, group(f, cats))
+        // T-125: same TMDB id as the movies (field "tmdb" or "tmdb_id", digits only)
+        val tmdb = (f["tmdb"] ?: f["tmdb_id"])?.trim()?.takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } }?.toIntOrNull() ?: 0
+        return Series(id, n, attr(f["cover"]).takeIf { it.startsWith("http") }, group(f, cats), tmdb)
     }
 
     /** Ending of the placeholder address of a series whose episodes are only loaded on opening. */
     const val LAZY_EXT = "xtser"
+    private const val LAZY_SUFFIX = ".xtser"
 
     /**
      * Placeholder for a series: one entry instead of all episodes. Parsing sees a series with one episode (S01E01);
@@ -118,6 +125,7 @@ object XtreamLogic {
         val sb = StringBuilder(160).append("#EXTINF:-1")
         s.cover?.let { sb.append(" tvg-logo=\"").append(it).append('"') }
         sb.append(" group-title=\"").append(attr(s.group)).append('"')
+        if (s.tmdb > 0) sb.append(" tmdb=\"").append(s.tmdb).append('"')
         sb.append(',').append(s.name).append(" S01E01")
         return sb.append('\n').append("${a.base}/series/${pathPart(a.user)}/${pathPart(a.pass)}/${s.id}.$LAZY_EXT").toString()
     }
@@ -136,12 +144,24 @@ object XtreamLogic {
      * Placeholder addresses of a series (one per source with several playlists, label = name of the source, empty for the first).
      * Empty if the series has real episodes.
      */
-    fun lazyUrls(i: Item): List<Pair<String, String>> {
-        if (i.kind != Kind.SERIES || i.episodes.size != 1) return emptyList()
-        val e = i.episodes[0]
-        val vs = e.variants.ifEmpty { listOf(Variant(e.url, "", e.quality, null)) }
-        if (vs.any { parseLazy(it.url) == null }) return emptyList()
-        return vs.map { it.url to it.label }
+    fun lazyUrls(i: Item): List<Pair<String, String>> = lazyParts(i).map { it.first to it.second }
+
+    /**
+     * Placeholder addresses of a series as (address, label, season of the placeholder). Usually one placeholder; with
+     * "Combine seasons" (#151) one per season of the show. Empty if the series has real episodes.
+     */
+    fun lazyParts(i: Item): List<Triple<String, String, Int>> {
+        if (i.kind != Kind.SERIES || i.episodes.isEmpty()) return emptyList()
+        // Cheap check first (this runs for every series card): a series with real episodes does not end in the placeholder ending
+        val first = i.episodes[0]
+        if (!(first.variants.firstOrNull()?.url ?: first.url).endsWith(LAZY_SUFFIX)) return emptyList()
+        val out = ArrayList<Triple<String, String, Int>>()
+        for (e in i.episodes) {
+            val vs = e.variants.ifEmpty { listOf(Variant(e.url, "", e.quality, null)) }
+            if (vs.any { parseLazy(it.url) == null }) return emptyList()
+            for (v in vs) out.add(Triple(v.url, v.label, e.season))
+        }
+        return out
     }
 
     fun isLazy(i: Item): Boolean = lazyUrls(i).isNotEmpty()
@@ -164,6 +184,7 @@ object XtreamLogic {
         val sb = StringBuilder(160).append("#EXTINF:-1")
         s.cover?.let { sb.append(" tvg-logo=\"").append(it).append('"') }
         sb.append(" group-title=\"").append(attr(s.group)).append('"')
+        if (s.tmdb > 0) sb.append(" tmdb=\"").append(s.tmdb).append('"')
         sb.append(',').append(s.name).append(" S").append(season.toString().padStart(2, '0'))
             .append('E').append(num.toString().padStart(2, '0'))
         return sb.append('\n').append(episodeUrl(a, id, f["container_extension"])).toString()

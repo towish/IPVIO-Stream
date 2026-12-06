@@ -3,7 +3,6 @@ package com.ipvio.stream
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +10,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -34,6 +38,22 @@ fun kindLabel(k: Kind) = when (k) { Kind.LIVE -> "LIVE"; Kind.MOVIE -> "FILM"; K
 fun qualityOf(item: Item): String? = QualityStore.get(item.id) ?: item.quality
 
 class MetaState(val meta: Meta?, val done: Boolean)
+
+/**
+ * T-096: the same stroke as `border(width, color, RoundedCornerShape(radius))`, but the color is read while drawing. The
+ * animated focus color of a card then only redraws the card; before, every frame of the focus animation (about 10 to 15)
+ * recomposed the whole card with its badges and texts, on the card that loses and the card that gets the focus.
+ */
+fun Modifier.drawnBorder(width: Dp, radius: Dp, color: () -> Color): Modifier = drawWithContent {
+    drawContent()
+    val c = color()
+    if (c.alpha <= 0f) return@drawWithContent
+    val w = width.toPx()
+    drawRoundRect(
+        c, topLeft = Offset(w / 2f, w / 2f), size = Size(size.width - w, size.height - w),
+        cornerRadius = CornerRadius((radius.toPx() - w / 2f).coerceAtLeast(0f)), style = Stroke(w)
+    )
+}
 
 @Composable
 fun rememberMetaState(item: Item): MetaState {
@@ -144,20 +164,21 @@ fun seriesInfo(item: Item): String {
     return if (ec <= 0) a else a + " · " + (if (ec == 1) "1 Folge" else "$ec Folgen")
 }
 
-/** For cards the smaller TMDB image size is enough (w342 instead of w500): less data, faster, less memory. */
-fun cardPoster(url: String): String = url.replace("/t/p/w500/", "/t/p/w342/")
+/** For cards the smaller TMDB image size is enough (w342 instead of w500): less data, faster, less memory. T-070: w185 with "Weak device". */
+fun cardPoster(url: String): String = DevicePerfLogic.cardPoster(url, DevicePerf.profile.smallImages)
 
 @Composable
 fun PosterCard(
     item: Item, onClick: () -> Unit, modifier: Modifier = Modifier,
     progress: Float? = null, subtitle: String? = null,
-    fixedPosterHeight: Dp? = null, onFocus: () -> Unit = {}, titleLines: Int = 1
+    fixedPosterHeight: Dp? = null, onFocus: () -> Unit = {}, titleLines: Int = 1,
+    kindBadge: Boolean = true
 ) {
     val st = rememberMetaState(item)
     val m = st.meta
     var f by remember { mutableStateOf(false) }
     val s by animateFloatAsState(if (f) focusScale(1.08f) else 1f, label = "poster")
-    val border by animateColorAsState(if (f) Accent2 else Color.Transparent, label = "pborder")
+    val border = animateColorAsState(if (f) Accent2 else Color.Transparent, label = "pborder")   // T-096: read in the draw phase
     val shape = RoundedCornerShape(DS.RadiusM)
     val live = item.kind == Kind.LIVE
     val img: String? = when {
@@ -179,7 +200,7 @@ fun PosterCard(
         Box(
             posterMod.focusGlow(f, shape).clip(shape)
                 .background(Brush.linearGradient(listOf(colorFor(item).copy(alpha = .75f), Surf2)))
-                .border(DS.FocusBorder, border, shape),
+                .drawnBorder(DS.FocusBorder, DS.RadiusM) { border.value },
             contentAlignment = Alignment.Center
         ) {
             // Round 17: placeholder (gradient, initials, icon, title) below the image, stays visible if it is missing or does not load
@@ -191,7 +212,8 @@ fun PosterCard(
             )
             Box(Modifier.align(Alignment.TopStart).padding(8.dp)) {
                 // Broken (on playback "no longer available" or failed several times): warning icon instead of artwork
-                if (item.kind != Kind.SERIES && DeadLinks.isDead(item.url)) Badge("Gestört", DS.Scrim, DS.Gold, AIcon.Warning) else Badge(kindLabel(item.kind), DS.Scrim)
+                // kindBadge = false inside a list whose heading already names the kind (search results)
+                if (item.kind != Kind.SERIES && DeadLinks.isDead(item.url)) Badge("Gestört", DS.Scrim, DS.Gold, AIcon.Warning) else if (kindBadge) Badge(kindLabel(item.kind), DS.Scrim)
             }
             qualityOf(item)?.let { Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) { QualityBadge(it) } }
             m?.rating?.let {
@@ -218,17 +240,17 @@ fun PosterCard(
 }
 
 @Composable
-fun LiveCard(item: Item, onClick: () -> Unit, modifier: Modifier = Modifier, onLong: (() -> Unit)? = null) {
+fun LiveCard(item: Item, onClick: () -> Unit, modifier: Modifier = Modifier, onLong: (() -> Unit)? = null, nowTitle: String? = null, progress: Float? = null) {
     val ctx = LocalContext.current
     var f by remember { mutableStateOf(false) }
     val s by animateFloatAsState(if (f) focusScale(1.08f) else 1f, label = "live")
-    val border by animateColorAsState(if (f) Accent2 else Color.Transparent, label = "lborder")
+    val border = animateColorAsState(if (f) Accent2 else Color.Transparent, label = "lborder")   // T-096: read in the draw phase
     val shape = RoundedCornerShape(DS.RadiusM)
     Column(
         modifier.graphicsLayer { scaleX = s; scaleY = s }
             .focusGlow(f, shape)
             .clip(shape).background(Surf)
-            .border(DS.FocusBorder, border, shape)
+            .drawnBorder(DS.FocusBorder, DS.RadiusM) { border.value }
             .onFocusChanged { f = it.isFocused }
             // Long OK: toggles the favorite, unless the row gives its own action (e.g. remove from "Recently watched")
             .favKeys { if (onLong != null) onLong() else Library.toggleFav(ctx, item.id) }
@@ -240,7 +262,7 @@ fun LiveCard(item: Item, onClick: () -> Unit, modifier: Modifier = Modifier, onL
             contentAlignment = Alignment.Center
         ) {
             if (item.logo != null) ArtImage(item.logo, item.title, Modifier.fillMaxSize().padding(20.dp), contentScale = ContentScale.Fit)
-            else Text(raw = true, text = item.title.take(2).uppercase(), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
+            else Text(raw = true, text = remember(item.title) { ChannelMenuLogic.monogram(item.title) }, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
             Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(DS.RadiusXs))
                     .background(Color(0xFFFF3B5C)).padding(horizontal = 7.dp, vertical = 2.dp))
@@ -250,7 +272,12 @@ fun LiveCard(item: Item, onClick: () -> Unit, modifier: Modifier = Modifier, onL
         }
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(raw = true, text = item.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(raw = true, text = item.group, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Search (T-051b): the running show and a progress bar; otherwise the channel group
+            if (nowTitle != null) Text(raw = true, text = nowTitle, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else Text(raw = true, text = item.group, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (progress != null) Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Surf2)) {
+                Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(Accent2))
+            }
         }
     }
 }

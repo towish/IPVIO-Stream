@@ -241,7 +241,8 @@ fun BoomerHome(
     onPlay: (Item, List<Item>) -> Unit, onVod: (Item) -> Unit, onResume: (Entry, Item) -> Unit
 ) {
     val ctx = LocalContext.current
-    val data by produceState<BoomerData?>(null, all) { value = withContext(Dispatchers.Default) { BoomerData(all) } }
+    // Private categories (T-028) never show on the Boomer home screen
+    val data by produceState<BoomerData?>(null, all, PrivateCats.version) { value = withContext(Dispatchers.Default) { BoomerData(PrivateCats.filter(all)) } }
     val favs = Library.favs.toList()
     val hist = History.ids.toList()
     val custom = Boomer.custom.toList()
@@ -476,7 +477,7 @@ internal fun BoomerPage(ctx: Context, onExit: () -> Unit) {
                 if (!granted) SmallPill("Einstellung öffnen") { openOverlaySettings(ctx) }
                 SmallPill("Prüfen", Modifier.focusRequester(firstReq)) { tick++; reportOverlayState(ctx) }
             }
-            Hint("Im Boomer Mode öffnet sich IPVIO Stream von selbst, sobald der Fernseher oder die Box eingeschaltet wird. Manche Geräte (z. B. einzelne Fire-TV-Modelle) blockieren das trotzdem.")
+            Hint("Im Boomer Mode öffnet sich DubTvP von selbst, sobald der Fernseher oder die Box eingeschaltet wird. Manche Geräte (z. B. einzelne Fire-TV-Modelle) blockieren das trotzdem.")
 
             SectionTitle("Was der Bildschirm zeigt")
             BlockLayoutPage(

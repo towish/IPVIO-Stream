@@ -2,6 +2,7 @@ package com.ipvio.stream
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -44,7 +45,7 @@ object StalkerApi {
     private fun req(src: StalkerLogic.Source, url: String, token: String?): Request {
         val b = Request.Builder().url(url)
             .header("User-Agent", StalkerLogic.UA)
-            .header("X-User-Agent", StalkerLogic.X_UA)
+            .header("X-User-Agent", StalkerModelLogic.xUserAgent(src.model))
             .header("Accept", "*/*")
             .header("Referer", src.portal)
             .header("Cookie", StalkerLogic.cookie(src.mac))
@@ -333,6 +334,37 @@ object StalkerApi {
         return Chunk(sb.toString(), cur, r.ok && !r.more, r.ok)
     }
 
+    private val probed = HashSet<Int>()
+    private val probeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + BgWork.guard)
+
+    /**
+     * T-083, diagnostics only: asks the portal once per session for its programme guide (type itv, action get_epg_info)
+     * and writes the shape of the answer to Settings > Diagnostics > Log. Nothing is shown from it yet: the guide is only
+     * used after its answer has been checked on a real portal.
+     */
+    fun probeEpg(url: String) {
+        val src = StalkerLogic.parse(url) ?: return
+        synchronized(probed) { if (!probed.add(src.key)) return }
+        probeScope.launch {
+            val line = try {
+                val s = login(src)
+                val raw = js(src, StalkerLogic.api(s.endpoint, "itv", "get_epg_info", "&period=3"), s.token)
+                describeAnswer(raw) ?: "no usable answer ($note)"
+            } catch (e: Exception) {
+                "failed: " + (e.message ?: e.javaClass.simpleName)
+            }
+            Diag.note("Stalker EPG probe: $line")
+        }
+    }
+
+    /** Short description of an answer: type, size and the first part of the content (no address, no login). */
+    private fun describeAnswer(raw: Any?): String? = when (raw) {
+        null -> null
+        is JSONObject -> "object with ${raw.length()} keys, sample: " + raw.toString().take(240)
+        is org.json.JSONArray -> "array with ${raw.length()} entries, sample: " + raw.toString().take(240)
+        else -> "other: " + raw.toString().take(120)
+    }
+
     private fun sourceOf(key: Int): StalkerLogic.Source? =
         PlaylistStore.lists.asSequence().mapNotNull { StalkerLogic.parse(it.url) }.firstOrNull { it.key == key }
 
@@ -540,7 +572,7 @@ object StalkerApi {
     /** Short form of a portal entry for [lastSeriesDetail]: the fields that decide how it is read. */
     private fun shape(o: JSONObject): String {
         val keys = listOf("id", "name", "cmd", "is_season", "is_episode", "is_file", "is_series", "has_files", "series", "season_id", "series_number")
-        return keys.filter { o.has(it) }.joinToString(",", "{", "}") { k -> "$k=" + o.opt(k).toString().take(40) }
+        return keys.filter { o.has(it) }.joinToString(",", "{", "}") { k -> "$k=" + "${o.opt(k)}".take(40) }
     }
 
     /** Why the episodes of a series could not be loaded (masked like [lastDetail]). Empty = nothing. */

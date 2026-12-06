@@ -1,5 +1,8 @@
 package com.ipvio.stream
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -64,6 +67,7 @@ fun PRoundButton(
     enabled: Boolean = true,
     label: String = "",
     onLabel: (String) -> Unit = {},
+    bg: Color = PT.BtnBg,
     onClick: () -> Unit,
     content: @Composable (Color) -> Unit
 ) {
@@ -75,13 +79,31 @@ fun PRoundButton(
             .graphicsLayer { scaleX = sc; scaleY = sc }
             .size(size)
             .clip(CircleShape)
-            .background(if (f) Color.White else PT.BtnBg)
+            .background(if (f) Color.White else bg)
             .onFocusChanged { f = it.isFocused; if (it.isFocused) onLabel(label) }
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         content(if (!enabled) Color(0x59FFFFFF) else if (f) PT.Ink else Color.White)
     }
+}
+
+/**
+ * The ONE round button of the three player menus (T-119, maintainer: the menus had different buttons,
+ * colors and sizes). Spec, identical in the OK dock, the quick-guide rail and the full-guide rail:
+ * circle 42 dp (see DockCircle in Ui.kt), idle fill white 10 %, icon 21 dp white; the pill behind them
+ * is DockGlass. Focus is a white circle everywhere (PRoundButton), the applied filter/category is red.
+ */
+@Composable
+fun DockButton(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    label: String = "",
+    onLabel: (String) -> Unit = {},
+    onClick: () -> Unit,
+    content: @Composable (Color) -> Unit
+) {
+    PRoundButton(modifier, size = DockCircle, enabled = enabled, label = label, onLabel = onLabel, bg = DockIdle, onClick = onClick, content = content)
 }
 
 /** Small info badge, e.g. "4K", "HEVC", "Staffel 2". */
@@ -201,12 +223,16 @@ fun PSeekBar(
     pos: () -> Long, dur: () -> Long, buffered: () -> Long, segs: () -> List<Seg>,
     scrubbing: () -> Boolean,
     onFocus: (Boolean) -> Unit,
-    onDown: () -> Unit, onSeekKey: (Int) -> Unit, onRepeat: (Int) -> Unit
+    onDown: () -> Unit, onSeekKey: (Int) -> Unit, onRepeat: (Int) -> Unit,
+    onTouchSeek: (x: Float, width: Int) -> Unit = { _, _ -> }
 ) {
     var f by remember { mutableStateOf(false) }
     val active = f || scrubbing()
     Box(
         modifier.height(32.dp)
+            // Phones and tablets (#25): tapping or dragging on the timeline jumps to that position
+            .pointerInput(Unit) { detectTapGestures { o -> onTouchSeek(o.x, size.width) } }
+            .pointerInput(Unit) { detectHorizontalDragGestures { ch, _ -> onTouchSeek(ch.position.x, size.width) } }
             .onFocusChanged { f = it.isFocused; onFocus(it.isFocused) }
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) false

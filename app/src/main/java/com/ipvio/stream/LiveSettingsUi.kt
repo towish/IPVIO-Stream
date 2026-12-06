@@ -26,6 +26,18 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun LiveBufferSection(ctx: Context) {
     LiveSettings.init(ctx)
+    SectionTitle("Kanaltasten")
+    ToggleRow(
+        "Hoch führt zum nächsten Sender",
+        "Aus: Hoch = voriger Sender, Runter = nächster Sender. An: Hoch = nächster Sender, Runter = voriger Sender. Gilt im Live-TV-Player.",
+        LiveSettings.upIsNext
+    ) { LiveSettings.setUpIsNext(ctx, it) }
+    SectionTitle("Schnellguide")
+    ToggleRow(
+        "Live-Vorschau im Schnellguide",
+        "Zeigt den markierten Sender nach kurzer Pause als stumme Vorschau statt des letzten Bildes. Braucht eine zweite Verbindung zum Anbieter; nicht bei „Schwaches Gerät“.",
+        LiveSettings.quickLive
+    ) { LiveSettings.setQuickLive(ctx, it) }
     SectionTitle("Zurückspulen und Aufnehmen")
     ToggleRow(
         "Live TV zurückspulen",

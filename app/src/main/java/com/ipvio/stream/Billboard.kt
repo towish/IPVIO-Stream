@@ -1,6 +1,12 @@
 package com.ipvio.stream
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -14,10 +20,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusChanged
@@ -36,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 
 /*
  * Round 17b – "Cinematic Remake" of the home screen (design "IPVIO Cinematic Remake", picture 1):
@@ -54,10 +65,21 @@ object Billboard {
     var focusCo: LayoutCoordinates? = null
     /** true while the background with the info at the top is really shown (then the big picture pauses). */
     var active by mutableStateOf(false)
+    /** T-032: dominant color of the shown picture (ARGB), or null; tints the background ("ambient color"). */
+    var ambient by mutableStateOf<Int?>(null)
+    /** T-107: counts key presses on the home screen; the calm trailer waits for this to stay still. */
+    var keyTick by mutableStateOf(0)
+    /** T-107: true while everything but the two trailer buttons is faded out. */
+    var calm by mutableStateOf(false)
+    /** T-107: selected button while calm ([BillboardLogic.CALM_PLAY] / [BillboardLogic.CALM_STOP]). */
+    var calmSel by mutableStateOf(BillboardLogic.CALM_PLAY)
+    /** T-107: the user stopped the trailer of the title in [focused]; the next title plays again. */
+    var trailerStopped by mutableStateOf(false)
     fun mark(item: Item) {
-        if (item.kind == Kind.LIVE) return
+        // T-104: live channels too (channel info and a muted preview in the big picture); not in the classic home (T-106)
+        if (item.kind == Kind.LIVE && !BillboardLogic.liveInPreview(General.homeClassic)) return
         cardFocus = true
-        if (focused?.id != item.id) focused = item
+        if (focused?.id != item.id) { focused = item; trailerStopped = false }
     }
 }
 
@@ -80,7 +102,7 @@ val LocalRowFocus = compositionLocalOf { false }
 @OptIn(ExperimentalFoundationApi::class)
 class PivotSpec(private val pivot: Float, private val list: () -> androidx.compose.foundation.lazy.LazyListState) : BringIntoViewSpec {
     @Suppress("OVERRIDE_DEPRECATION")
-    override val scrollAnimationSpec = tween<Float>(if (Look.motion == 0) 1 else 380, easing = FastOutSlowInEasing)
+    override val scrollAnimationSpec = tween<Float>(ThemeMath.pivotScrollMs(Look.motion), easing = FastOutSlowInEasing)
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         if (size >= containerSize * 0.45f) return SmoothSpec.calculateScrollDistance(offset, size, containerSize)
         val d = offset - containerSize * pivot
@@ -95,40 +117,132 @@ class PivotSpec(private val pivot: Float, private val list: () -> androidx.compo
 
 /** Full-screen background with the scene image of the title; without an image a gradient from the title color. */
 @Composable
-fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier) {
-    Box(modifier.background(Bg)) {
+fun BillboardBackdrop(item: Item?, modifier: Modifier = Modifier, dim: Float = 0f, trailerOn: Boolean = false, liveOn: Boolean = false, calmFade: () -> Float = { 0f }, cinema: Boolean = false) {
+    // While a trailer plays under the page (TrailerPreview), the background leaves a hole and the picture steps aside
+    val hole = trailerOn && TrailerHole.rect != null
+    // T-032: ambient color. The background takes a little of the picture's dominant color and changes softly with it.
+    val amb = Billboard.ambient
+    val target = if (amb == null) Bg else androidx.compose.ui.graphics.lerp(Bg, Color(amb), 0.22f)
+    val tint by androidx.compose.animation.animateColorAsState(target, tween(if (Look.motion == 0) 0 else 700), label = "ambient")
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Box(modifier.holeBackground(tint)) {
         // 17c: calm picture (no constant zoom), medium image size (w780) instead of full resolution – saves memory and computing time
         Crossfade(item, animationSpec = tween(if (Look.motion == 0) 0 else 600), label = "bb") { it0 ->
-            if (it0 != null) {
+            if (it0 != null && it0.kind == Kind.LIVE) {
+                // T-104: a live channel: its logo where the video will be, the muted preview on top once it plays
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.72f).aspectRatio(16f / 9f).background(Color(0xFF0B0B10))) {
+                        // T-105: the last picture seen of the channel until the preview plays; without one the logo
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val still = remember(it0.id, LiveStills.version) { LiveStills.model(ctx, it0) }
+                        if (still != null) AsyncImage(still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else it0.logo?.let { l -> AsyncImage(l, null, Modifier.align(Alignment.Center).fillMaxWidth(0.34f).aspectRatio(16f / 9f), contentScale = ContentScale.Fit) }
+                        LivePreview(it0, liveOn, Modifier.fillMaxSize())
+                    }
+                }
+            } else if (it0 != null) {
                 val m = rememberMeta(it0)
-                val url = m?.backdrop?.let { b -> cardBackdrop(b) } ?: m?.poster?.let { p -> cardPoster(p) }
-                if (url != null) AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopEnd)
-                else ArtPlaceholder(it0, Modifier.fillMaxSize(), showTitle = false)
+                // Full-screen picture: the poster fallback keeps the card size w342 also with "Weak device" (T-070)
+                // T-103: without TMDB pictures the provider's cover (before: a dark placeholder, e.g. titles TMDB does not know)
+                // T-107 cinema view: the full picture size, the whole screen
+                val url = m?.backdrop?.let { b -> if (cinema) b else cardBackdrop(b) } ?: m?.poster?.let { p -> DevicePerfLogic.cardPoster(p, false) }
+                    ?: it0.logo?.takeIf { it0.kind != Kind.LIVE && it.isNotBlank() }
+                if (url != null) AsyncImage(
+                    url, null, Modifier.fillMaxSize().graphicsLayer { alpha = if (hole) 0f else 1f }, contentScale = ContentScale.Crop, alignment = if (cinema) Alignment.Center else Alignment.TopEnd,
+                    onSuccess = { st ->
+                        // Read the color off the main thread from a tiny copy of the picture
+                        val d = st.result.drawable
+                        scope.launch { Billboard.ambient = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { AmbientColor.of(d) } }
+                    }
+                )                else ArtPlaceholder(it0, Modifier.fillMaxSize(), showTitle = false)
             }
         }
+        // Home screen option: the selected title's trailer after 2 s behind the picture (not for live channels)
+        if (trailerOn && item != null && item.kind != Kind.LIVE) {
+            val m = rememberFullMeta(item, rememberMeta(item))
+            TrailerPreview(m?.trailerKey, active = true, trailerLang = m?.trailerLang,
+                // T-107: the trailer uses the whole screen, centred and not cut (largest 16:9 picture that fits)
+                modifier = Modifier.align(Alignment.Center).fillMaxSize().aspectRatio(16f / 9f))
+        }
         // Gradients: strong on the left (text), at the bottom into the background (rows), subtle at the top
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg, 0.24f to Bg.copy(alpha = .94f), 0.48f to Bg.copy(alpha = .5f), 0.72f to Color.Transparent)))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Bg.copy(alpha = .5f), 0.16f to Color.Transparent, 0.38f to Color.Transparent, 0.58f to Bg.copy(alpha = .82f), 0.78f to Bg)))
-    }
+        // T-107: the calm trailer fades the gradients out too, so the video is seen as it is
+        if (cinema) {
+            // Cinema view: the cover fills the screen; only a soft shade at the left (title) and at the bottom (rows)
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - calmFade() }.background(Brush.horizontalGradient(0f to Bg.copy(alpha = .8f), 0.3f to Bg.copy(alpha = .45f), 0.6f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - calmFade() }.background(Brush.verticalGradient(0f to Bg.copy(alpha = .45f), 0.2f to Color.Transparent, 0.45f to Color.Transparent, 0.62f to Bg.copy(alpha = .6f), 1f to Bg.copy(alpha = .85f))))
+        } else {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - calmFade() }.background(Brush.horizontalGradient(0f to tint, 0.24f to tint.copy(alpha = .94f), 0.48f to tint.copy(alpha = .5f), 0.72f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - calmFade() }.background(Brush.verticalGradient(0f to tint.copy(alpha = .5f), 0.16f to Color.Transparent, 0.38f to Color.Transparent, 0.58f to tint.copy(alpha = .82f), 0.78f to tint)))
+        }
+        // Optional extra darkening (search): white text stays readable on bright scene images
+        if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))    }
 }
 
 /** Info about the selected title at the top left (like the big picture, but for every selected title). */
 @Composable
 fun BillboardInfo(item: Item, modifier: Modifier = Modifier) {
-    Crossfade(item, animationSpec = tween(if (Look.motion == 0) 0 else 450), label = "bbi", modifier = modifier) { c ->
+    // T-030: one after the other (old text out in 120 ms, then the new one in): with a crossfade both titles were visible
+    // on top of each other for a moment
+    AnimatedContent(
+        item, modifier = modifier, label = "bbi", contentAlignment = Alignment.TopStart,
+        transitionSpec = {
+            if (Look.motion == 0) EnterTransition.None togetherWith ExitTransition.None
+            else (fadeIn(tween(220, delayMillis = 120)) togetherWith fadeOut(tween(120))) using null
+        }
+    ) { c ->
+        if (c.kind == Kind.LIVE) { LiveBillboardInfo(c); return@AnimatedContent }
         val m = rememberFullMeta(c, rememberMeta(c))
         Column(Modifier.widthIn(max = dpx(980)), verticalArrangement = Arrangement.spacedBy(dpx(14))) {
-            Kicker(Lang.tr(kindLabel(c.kind)) + (qualityOf(c)?.let { q -> "  ·  " + q.uppercase() } ?: ""))
+            // Only the picture quality: the filter above already says movie or series
+            qualityOf(c)?.let { Kicker(it.uppercase()) }
             // The info block must fit into the space above the selected row: title always single-line (long titles smaller),
             // description at most two lines. Otherwise it runs into the row title.
-            val tsz = if (c.title.length <= 24) 84 else if (c.title.length <= 34) 66 else 54
+            // T-103: smaller than before (84 / 66 / 54), like the maintainer's reference picture; same font as the rest of the app
+            val classic = General.homeClassic   // T-106
+            val tsz = BillboardLogic.titleSp(c.title.length, classic)
             Text(
-                raw = true, text = c.title, color = Tok.TextHi, fontSize = spx(tsz), lineHeight = spx(84),
+                raw = true, text = c.title, color = Tok.TextHi, fontSize = spx(tsz), lineHeight = spx(BillboardLogic.titleLineSp(tsz, classic)),
                 fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             HeroMetaLine(c, m, dots = false)
             m?.overview?.takeIf { it.isNotBlank() }?.let {
-                Text(raw = true, text = TitleText.short(it, 170), color = Tok.TextMid, fontSize = spx(20), lineHeight = spx(29), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // T-103: three lines (the smaller title leaves room for one more)
+                Text(raw = true, text = TitleText.short(it, BillboardLogic.descChars(classic)), color = Tok.TextMid, fontSize = spx(20), lineHeight = spx(29), maxLines = BillboardLogic.descLines(classic), overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/**
+ * T-104: info of a live channel in the big preview: LIVE, channel name, the show running now with its time and progress,
+ * the beginning of its description, and the next show. Without guide data only LIVE and the channel name.
+ */
+@Composable
+private fun LiveBillboardInfo(c: Item) {
+    val epg by produceState(emptyList<EpgEntry>(), c.id) { value = runCatching { Epg.now(c) }.getOrDefault(emptyList()) }
+    val nowE = Epg.current(epg)
+    val next = nowE?.let { n -> epg.firstOrNull { it.start >= n.end } }
+    Column(Modifier.widthIn(max = dpx(980)), verticalArrangement = Arrangement.spacedBy(dpx(14))) {
+        Kicker("LIVE" + (qualityOf(c)?.let { "  ·  " + it.uppercase() } ?: ""))
+        val tsz = BillboardLogic.titleSp(c.title.length)
+        Text(
+            raw = true, text = c.title, color = Tok.TextHi, fontSize = spx(tsz), lineHeight = spx(BillboardLogic.titleLineSp(tsz)),
+            fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        if (nowE != null) {
+            Text(raw = true, text = nowE.title, color = Tok.TextHi, fontSize = spx(24), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dpx(14))) {
+                Text(raw = true, text = hhmm(nowE.start) + " – " + hhmm(nowE.end), color = Tok.TextMid, fontSize = spx(17), maxLines = 1)
+                val frac = BillboardLogic.progress(System.currentTimeMillis() / 1000, nowE.start, nowE.end)
+                Box(Modifier.width(dpx(220)).height(dpx(4)).clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF))) {
+                    Box(Modifier.fillMaxWidth(frac).height(dpx(4)).background(Accent1))
+                }
+            }
+            nowE.desc.takeIf { it.isNotBlank() }?.let {
+                Text(raw = true, text = TitleText.short(it, BillboardLogic.DESC_CHARS), color = Tok.TextMid, fontSize = spx(20), lineHeight = spx(29), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            next?.let { n ->
+                Text(raw = true, text = Lang.tr("Danach") + ": " + hhmm(n.start) + "  " + n.title, color = Tok.TextLow, fontSize = spx(16), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -146,3 +260,17 @@ fun Kicker(text: String, raw: Boolean = true) {
     }
 }
 
+
+/** T-032: reads the dominant color of a loaded picture ([AmbientLogic]) from a 16 × 9 copy. Call off the main thread. */
+object AmbientColor {
+    fun of(d: android.graphics.drawable.Drawable): Int? = runCatching {
+        val src = (d as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null
+        // Hardware bitmaps (Coil's default) cannot be read pixel by pixel: copy to a normal one first
+        val soft = if (android.os.Build.VERSION.SDK_INT >= 26 && src.config == android.graphics.Bitmap.Config.HARDWARE)
+            src.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else src
+        val small = android.graphics.Bitmap.createScaledBitmap(soft, 16, 9, true)
+        val px = IntArray(16 * 9)
+        small.getPixels(px, 0, 16, 0, 0, 16, 9)
+        AmbientLogic.dominant(px)
+    }.getOrNull()
+}

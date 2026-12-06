@@ -1,13 +1,20 @@
 package com.ipvio.stream
 
 import android.content.Context
+import android.widget.Toast
+import java.io.File
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
@@ -27,11 +35,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
-import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
@@ -40,6 +48,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.animateScrollBy
 
 private class Cat(val icon: AIcon, val title: String, val sub: String)
 
@@ -59,14 +69,15 @@ private val CATS = listOf(
     Cat(AIcon.Lock, "Jugendschutz", "PIN, Inhalte ab 18"),
     Cat(AIcon.Storage, "Speicher", "Cache, Verlauf, Fortsetzen"),
     Cat(AIcon.Pulse, "Diagnose", "Status und Fehlersuche"),
-    Cat(AIcon.Download, "Listen importieren", "Letterboxd, MyAnimeList, Trakt"),
+    Cat(AIcon.Download, "Import & Trakt", "Letterboxd, MyAnimeList, Trakt"),
     Cat(AIcon.Live, "Boomer Mode", "Ganz einfach: große Kacheln zum Auswählen"),
     Cat(AIcon.Sliders, "Startseite anpassen", "Reihen und Widgets wählen und ordnen"),
-    Cat(AIcon.Info, "Über IPVIO Stream", "Version, Quellen, Updates"),
+    Cat(AIcon.Live, "Sports Hub", "Sportarten, Wettbewerbe, Hinweise, Bereiche"),
+    Cat(AIcon.Info, "Über DubTvP", "Version, Quellen, Updates"),
     // Resets every settings tab at once (each tab 0..8 has its own reset for just that tab)
     Cat(AIcon.Warning, "Alles zurücksetzen", "Alle Einstellungen auf Standard"),
     // Donate is always the very last entry
-    Cat(AIcon.HeartFilled, "Spende", "Unterstütze IPVIO Stream")
+    Cat(AIcon.HeartFilled, "Spende", "Unterstütze DubTvP")
 )
 
 /** Open a settings page directly (e.g. profile circle at the top with only one profile: page "Profiles"). */
@@ -74,7 +85,9 @@ object SettingsNav {
     const val PROFILES = 10
     const val HOME = 17
     /** "Reset all settings" page; the donate page is always the last one (one after this). */
-    const val RESET_ALL = 19
+    const val RESET_ALL = 20
+    /** T-049d: Settings > Sports Hub. */
+    const val SPORT = 18
     var openPage by androidx.compose.runtime.mutableIntStateOf(-1)
 }
 
@@ -90,6 +103,11 @@ fun SettingsHub(onAdd: () -> Unit, reload: () -> Unit) {
     }
     val cardFocus = remember { List(CATS.size) { if (it == 0) ContentFocus.req else FocusRequester() } }
     val backFocus = remember { FocusRequester() }
+    // T-077: the page scrolls in edge mode while the settings are open (see SmoothSpec in MainActivity)
+    DisposableEffect(Unit) {
+        FocusScrollMode.edgeOnly = true
+        onDispose { FocusScrollMode.edgeOnly = false }
+    }
     BackHandler(enabled = page >= 0) { page = -1 }
     LaunchedEffect(page) {
         runCatching { if (page < 0) cardFocus[last].requestFocus() else backFocus.requestFocus() }
@@ -103,13 +121,14 @@ fun SettingsHub(onAdd: () -> Unit, reload: () -> Unit) {
                 Text("Einstellungen", color = Color.White, fontSize = spx(38), fontWeight = FontWeight.ExtraBold)
                 Text("Alles rund um Aussehen, Wiedergabe und Konto", color = Tok.TextLow, fontSize = spx(16))
             }
-            CATS.chunked(3).forEachIndexed { r, row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(dpx(16))) {
+            // T-050b: 4 columns and smaller tiles, so more settings areas are visible at once
+            CATS.chunked(4).forEachIndexed { r, row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(dpx(12))) {
                     row.forEachIndexed { c, cat ->
-                        val idx = r * 3 + c
+                        val idx = r * 4 + c
                         SettingsCard(cat, idx, Modifier.weight(1f).focusRequester(cardFocus[idx])) { last = idx; page = idx }
                     }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         } else {
@@ -117,14 +136,19 @@ fun SettingsHub(onAdd: () -> Unit, reload: () -> Unit) {
                 SettingsBack(Modifier.focusRequester(backFocus)) { page = -1 }
                 Text(CATS[page].title, color = Color.White, fontSize = spx(36), fontWeight = FontWeight.ExtraBold)
             }
-            // Below the last selectable element there are often still hints: Down at the end brings them into view
+            // T-077: Down at the last control goes to the Back arrow (no wrap, no page jump); the page only moves when a control is cut off
             val fm = LocalFocusManager.current
-            val endReq = remember { BringIntoViewRequester() }
-            val endScope = rememberCoroutineScope()
+            // T-085: some remotes send a held key as separate presses without a repeat count, so a Down within 350 ms of
+            // the previous one counts as a repeat too
+            var lastDownAt by remember { mutableLongStateOf(0L) }
             Column(
                 Modifier.onKeyEvent { e ->
                     if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
-                        if (!fm.moveFocus(FocusDirection.Down)) endScope.launch { runCatching { endReq.bringIntoView() } }
+                        val now = android.os.SystemClock.uptimeMillis()
+                        val repeat = e.nativeKeyEvent.repeatCount > 0 || now - lastDownAt < 350L
+                        lastDownAt = now
+                        // Holding Down stops at the last control; a new press (after releasing the key) goes on to the Back arrow
+                        if (!fm.moveFocus(FocusDirection.Down) && !repeat) runCatching { backFocus.requestFocus() }
                         true
                     } else false
                 }.fillMaxWidth().clip(RoundedCornerShape(dpx(18))).background(Color(0x0DFFFFFF))
@@ -139,20 +163,21 @@ fun SettingsHub(onAdd: () -> Unit, reload: () -> Unit) {
                 4 -> MenuPage(ctx)
                 5 -> PlayerPage(ctx)
                 6 -> AudioPage(ctx)
-                7 -> FilterPage(ctx) { page = 9 }
+                7 -> FilterPage(ctx)
                 8 -> LivePage(ctx)
-                9 -> PlaylistPage(ctx, onAdd, reload)
+                9 -> PlaylistPage(ctx, onAdd, reload) { page = 7 }
                 10 -> ProfilesPage(ctx) { page = -1 }
                 11 -> ApiKeysPage(ctx)
                 12 -> ParentalPage(ctx) { page = -1 }
                 13 -> StoragePage(ctx)
-                14 -> DiagPage(ctx, reload)
-                16 -> BoomerPage(ctx) { page = -1 }
-                17 -> HomeLayoutPage(ctx)
+                14 -> DiagPage(ctx)
                 15 -> ListImportPage(ctx)
+                16 -> BoomerPage(ctx) { page = -1 }
+                SettingsNav.HOME -> HomeLayoutPage(ctx)
+                SettingsNav.SPORT -> SportSettingsPage(ctx)
+                19 -> AboutPage(ctx)
                 SettingsNav.RESET_ALL -> ResetAllPage(ctx)
                 SettingsNav.RESET_ALL + 1 -> DonateSection(ctx)
-                else -> AboutPage(ctx)   // 18
             }
             // Every settings tab ends with a way back to the defaults. It resets only the settings of the tab that is open.
             if (SettingsResetLogic.hasReset(page)) {
@@ -163,17 +188,19 @@ fun SettingsHub(onAdd: () -> Unit, reload: () -> Unit) {
                 }
                 Hint("Setzt nur die Einstellungen dieser Seite auf die Standardwerte zurück. Alle anderen Seiten bleiben unverändert. Um alles auf einmal zurückzusetzen, nutze Einstellungen > Alles zurücksetzen.")
             }
-            Spacer(Modifier.height(8.dp).bringIntoViewRequester(endReq))
+            Spacer(Modifier.height(8.dp))
             }
         }
     }
 }
 
-/** Color per area: same structure as the home screen tiles (gradient, icon in the area color, arrow). */
-private fun catColors(i: Int): Triple<Color, Color, Color> {
-    val h = (i * 360f / CATS.size + 18f) % 360f
-    return Triple(Color.hsv(h, 0.62f, 0.34f), Color.hsv(h, 0.70f, 0.14f), Color.hsv(h, 0.45f, 1f))
-}
+/**
+ * Colors of a settings area: same structure as the home screen tiles (gradient, icon, arrow). T-031: neutral surface with
+ * the icon in the accent color for every area (before: a rainbow over the 16 tiles, which drowned the brand color).
+ */
+@Suppress("UNUSED_PARAMETER")
+private fun catColors(i: Int): Triple<Color, Color, Color> =
+    Triple(lerp(Bg, Color.White, 0.075f), lerp(Bg, Color.White, 0.025f), Accent1)
 
 @Composable
 private fun SettingsCard(cat: Cat, idx: Int, modifier: Modifier, onClick: () -> Unit) {
@@ -182,7 +209,7 @@ private fun SettingsCard(cat: Cat, idx: Int, modifier: Modifier, onClick: () -> 
     val shape = RoundedCornerShape(dpx(14))
     val (c1, c2, ink) = catColors(idx)
     Row(
-        modifier.height(dpx(96)).graphicsLayer { scaleX = s; scaleY = s }.clip(shape)
+        modifier.height(dpx(84)).graphicsLayer { scaleX = s; scaleY = s }.clip(shape)
             .background(Brush.horizontalGradient(listOf(c1, c2)))
             .border(if (f) 3.dp else 1.dp, if (f) Color.White else ink.copy(alpha = .22f), shape)
             .onFocusChanged { f = it.isFocused }
@@ -197,7 +224,7 @@ private fun SettingsCard(cat: Cat, idx: Int, modifier: Modifier, onClick: () -> 
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(dpx(3))) {
             Text(cat.title, color = Color.White, fontSize = spx(20), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(cat.sub, color = Tok.TextMid, fontSize = spx(13), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(cat.sub, color = Tok.TextMid, fontSize = spx(13), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         AppIcon(AIcon.Right, Color.White, size = dpx(18))
     }
@@ -431,6 +458,9 @@ private fun ParentalPage(ctx: Context, onExit: () -> Unit) {
         3 -> PinPad("PIN bestätigen", "Gib die PIN noch einmal ein.", err,
             { if (it == first) { Parental.setPin(ctx, it); Parental.unlocked = true; err = null; step = 0 } else { err = "Die PINs stimmen nicht überein"; step = 2 } },
             { step = 0 })
+        5 -> PinPad("Aktuelle PIN eingeben", "Zum Ändern die bisherige PIN eingeben.", err,
+            { if (Parental.verify(ctx, it)) { err = null; step = 2 } else err = Parental.pinError() },
+            { err = null; step = 0 })
         // Removing the PIN asks for the current PIN again, so it is protected like changing it
         4 -> PinPad("PIN eingeben", "Die Jugendschutz-Einstellungen sind mit einer PIN geschützt.", err,
             {
@@ -452,10 +482,12 @@ private fun ParentalPage(ctx: Context, onExit: () -> Unit) {
                 "Zeigt Titel und Sender für Erwachsene nie in den Reihen der Startseiten (Start, Filme, Serien), auch nicht unter „Zuletzt geschaut“ oder „Weiter schauen“. In Live TV, in den Kategorien und in der Suche bleiben sie erreichbar.",
                 Parental.homeHide
             ) { Parental.setHomeHide(ctx, it) }
+            PrivateCatsSection(ctx)
             SectionTitle("PIN")
             Text(if (Parental.pinSet) "PIN ist gesetzt" else "Keine PIN gesetzt", color = if (Parental.pinSet) Accent2 else Muted, fontSize = 16.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PillButton(if (Parental.pinSet) "PIN ändern" else "PIN festlegen", light = !Parental.pinSet) { err = null; step = 2 }
+                // #82: changing an existing PIN asks for the current PIN first (step 5), like removing it
+                PillButton(if (Parental.pinSet) "PIN ändern" else "PIN festlegen", light = !Parental.pinSet) { err = null; step = if (Parental.pinSet) 5 else 2 }
                 if (Parental.pinSet) PillButton("PIN entfernen") { err = null; step = 4 }
             }
             Hint("Mit einer PIN lässt sich der Schutz nur nach Eingabe der PIN ändern. Die Erkennung arbeitet mit Stichwörtern in Kategorie- und Titelnamen und ist kein vollständiger Filter. Beim Zurücksetzen aller Einstellungen bleibt die PIN erhalten.")
@@ -469,7 +501,7 @@ private fun GeneralPage(ctx: Context) {
     SectionTitle("Start")
     ToggleRow(
         "Beim Einschalten des Geräts öffnen",
-        "IPVIO Stream startet automatisch, sobald der Fernseher oder die Box hochgefahren ist.",
+        "DubTvP startet automatisch, sobald der Fernseher oder die Box hochgefahren ist.",
         General.autoStart
     ) { on ->
         General.setAutoStart(ctx, on)
@@ -499,6 +531,19 @@ private fun GeneralPage(ctx: Context) {
     SectionTitle("Bedienung")
     ToggleRow("Tastatur des Geräts in der Suche", "Aus: die eingebaute Tastatur der App. An: die Tastatur deines Geräts (z. B. Gboard) mit allen Sprachen, Sprachfunktion und Einfügen. Mit OK auf das Suchfeld wird sie geöffnet.", AppSettings.systemKeyboard) { AppSettings.setSystemKeyboard(ctx, it) }
     ToggleRow("Beenden bestätigen", "Auf der Startseite muss „Zurück“ zweimal gedrückt werden, damit die App nicht aus Versehen schließt.", General.confirmExit) { General.setConfirmExit(ctx, it) }
+    // #95: the device's screensaver or sleep timer is blocked while the app is open (window flag, see ScreenAwake)
+    ToggleRow("Bildschirm beim Stöbern wach halten", "An: Der Fernseher geht nicht in den Bildschirmschoner oder Ruhezustand, solange die App offen ist. Aus: nur während der Wiedergabe.", General.keepAwakeBrowse) { General.setKeepAwakeBrowse(ctx, it) }
+    // T-070: device performance (Automatic / Weak device / Strong device), see DevicePerfLogic
+    val perfNames = listOf("Automatisch", "Schwaches Gerät", "Starkes Gerät")
+    SelectRow("Geräteleistung", perfNames[DevicePerf.mode], perfNames, DevicePerf.mode) {
+        // T-097: picking "Weak device" by hand also switches Movies/Series to the lighter grid view (can be switched back there)
+        val was = DevicePerf.mode
+        DevicePerf.set(ctx, it)
+        if (DevicePerfLogic.switchesToGrid(was, it)) { BrowsePrefs.init(ctx); BrowsePrefs.set(ctx, false) }
+    }
+    Hint("Schwaches Gerät: keine Animationen, kein Hintergrundbild, keine Vorschau, kleinere Bilder und weniger Arbeit im Hintergrund – für Sticks und Boxen, die ruckeln. Starkes Gerät: alles an, auch bei wenig Arbeitsspeicher. Automatisch: spart bei wenig Arbeitsspeicher nur, was man nicht sieht.")
+    ToggleRow("Trailer automatisch abspielen", "Auf der Detailseite startet der Trailer nach 2 Sekunden hinter dem Titel, solange die Knöpfe oben ausgewählt sind. Braucht einen TMDB-Schlüssel.", General.trailerPreview) { General.setTrailerPreview(ctx, it) }
+    ToggleRow("Trailer auf der Startseite", "Auf der Startseite startet der Trailer des ausgewählten Titels nach 2 Sekunden hinter dem großen Bild. Braucht einen TMDB-Schlüssel.", General.trailerHome) { General.setTrailerHome(ctx, it) }
     // Phone/tablet: landscape (the UI is built for the TV)
     if (MobilePrefs.isMobile(ctx)) {
         val act = generateSequence<Context>(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
@@ -506,6 +551,8 @@ private fun GeneralPage(ctx: Context) {
             if (act != null) MobilePrefs.set(act, it)
         }
     }
+    DnsSection(ctx)
+    VpnSection(ctx)
 }
 
 internal fun canStartFromBoot(ctx: Context): Boolean =
@@ -532,7 +579,7 @@ internal fun openOverlaySettings(ctx: Context) {
 /** Shows the result of the permission check so the "Prüfen" button gives visible feedback. */
 internal fun reportOverlayState(ctx: Context) {
     val msg = if (canStartFromBoot(ctx)) "Berechtigung erteilt. Der Autostart ist bereit."
-    else "Berechtigung fehlt noch. Bitte „Einstellung öffnen“ wählen und IPVIO Stream erlauben."
+    else "Berechtigung fehlt noch. Bitte „Einstellung öffnen“ wählen und DubTvP erlauben."
     android.widget.Toast.makeText(ctx, Lang.tr(msg), android.widget.Toast.LENGTH_LONG).show()
 }
 
@@ -543,7 +590,8 @@ private fun StoragePage(ctx: Context) {
     // Sizes and deleting run in the background: the metadata folder can contain tens of thousands of files
     var sizes by remember { mutableStateOf(List(General.AREAS.size) { 0L }) }
     LaunchedEffect(tick) { sizes = withContext(Dispatchers.IO) { General.AREAS.map { General.areaSize(ctx, it) } } }
-    SectionTitle("Zwischenspeicher")
+    SettingsTabs(listOf("Zwischenspeicher", "Verlauf", "Sicherung", "Downloads"), "storage") { tab ->
+    if (tab == 0) {
     General.AREAS.forEachIndexed { i, a ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.width(420.dp)) {
@@ -555,14 +603,17 @@ private fun StoragePage(ctx: Context) {
     }
     Text("Gesamt: " + SettingsLogic.fmtBytes(sizes.sum()), color = Accent2, fontSize = 15.sp)
     Hint("Geleerte Daten lädt die App bei Bedarf neu. Titel-Infos und Bilder erscheinen danach kurz später. Der Playlist-Zwischenspeicher macht den Start schnell; ohne ihn wartet die App auf den Download.")
-    SectionTitle("Verlauf")
+    }
+    if (tab == 1) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ConfirmPill("Suchverlauf löschen") { AppSettings.clearSearch(ctx) }
         ConfirmPill("Zuletzt geschaut löschen") { General.clearHistory(ctx) }
         ConfirmPill("Weiterschauen löschen") { General.clearResume(ctx) }
     }
     Hint("Meine Liste und Favoriten bleiben immer erhalten.")
-    SectionTitle("Sicherung")
+    }
+    if (tab == 3) DownloadsSettings(ctx)
+    if (tab == 2) {
     var backupMsg by remember { mutableStateOf<String?>(null) }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PillButton("Sicherung erstellen") {
@@ -627,10 +678,12 @@ private fun StoragePage(ctx: Context) {
             catch (e: Exception) { backupMsg = "Auf diesem Gerät gibt es keine Dateiauswahl." }
         }
     }
-    backupMsg?.let { Text(it, color = Accent2, fontSize = 14.sp, modifier = Modifier.widthIn(max = 680.dp)) }
+    StatusLine(backupMsg, fontSize = 14.sp, modifier = Modifier.widthIn(max = 680.dp))
     Hint("„Speichern unter“ lässt dich den Ort wählen, zum Beispiel Google Drive, Downloads oder einen USB-Stick – so nimmst du die Sicherung auf ein anderes Gerät mit.")
     Hint("Gesichert werden Einstellungen, Favoriten, Verlauf, Weiterschauen und Profile. Playlists und Zugangsdaten sind nur in „Sicherung mit Playlists“ enthalten (die Datei enthält Passwörter, gib sie nicht weiter). Beim Wiederherstellen startet die App neu. Auf einem neuen Gerät geht das gleich beim Hinzufügen der ersten Playlist.")
     TransferSection(ctx)
+    }
+    }
 }
 
 @Composable
@@ -653,7 +706,8 @@ private fun MenuPage(ctx: Context) {
 
 @Composable
 private fun PlayerPage(ctx: Context) {
-    SectionTitle("Wiedergabe")
+    SettingsTabs(listOf("Wiedergabe", "Intro und nächste Folge", "Uhr im Bild", "Netzwerk und Bildrate", "Zusatzbild", "Quelle & Qualität"), "player") { tab ->
+    if (tab == 0) {
     val steps = listOf(5, 10, 15, 30, 60)
     val hides = listOf(3, 4, 5, 6, 8, 10, 15)
     SelectRow("Sprung links/rechts", "${AppSettings.seekStep} s", steps.map { "$it s" }, steps.indexOf(AppSettings.seekStep).coerceAtLeast(0)) {
@@ -670,7 +724,8 @@ private fun PlayerPage(ctx: Context) {
     ToggleRow("Endzeit anzeigen", "Zeigt, um wie viel Uhr der Film voraussichtlich endet.", AppSettings.showEndTime) {
         AppSettings.setPlayerExtra(ctx, AppSettings.autoNext, AppSettings.hideSec, it, AppSettings.autoSkipIntro)
     }
-    SectionTitle("Intro und nächste Folge")
+    }
+    if (tab == 1) {
     ToggleRow("Intro überspringen anbieten", "Zeigt bei Serien einen Knopf „Intro überspringen“, wenn Intro-Zeiten bekannt sind.", AppSettings.skipIntro) {
         AppSettings.setPlayer(ctx, it, AppSettings.showInfo, AppSettings.seekStep)
     }
@@ -683,7 +738,8 @@ private fun PlayerPage(ctx: Context) {
     ToggleRow("Abspann automatisch überspringen", "Startet die nächste Folge, sobald der Abspann beginnt. Geht nur, wenn für die Serie Abspann-Zeiten bekannt sind (TheIntroDB); sonst bleibt es beim Hinweis in den letzten 30 Sekunden.", AppSettings.autoSkipOutro) {
         AppSettings.setAutoOutro(ctx, it)
     }
-    SectionTitle("Uhr im Bild")
+    }
+    if (tab == 2) {
     if (AppSettings.clockOn) { Text("Vorschau", color = Muted, fontSize = 14.sp); ClockSample() }
     ToggleRow("Uhrzeit im Bild", "Zeigt die aktuelle Uhrzeit beim Abspielen in einer Ecke (nicht, solange die Steuerleiste offen ist).", AppSettings.clockOn) {
         AppSettings.setClock(ctx, it, AppSettings.clockPos, AppSettings.clockOpacity, AppSettings.clockSize)
@@ -712,7 +768,8 @@ private fun PlayerPage(ctx: Context) {
         }
         Hint("Die Uhr folgt der Zeitzone und dem 12/24-Stunden-Format aus den Einstellungen. Im Player geht es auch über Einstellungen > Uhrzeit.")
     }
-    SectionTitle("Netzwerk und Bildrate")
+    }
+    if (tab == 3) {
     val bufNames = listOf("Automatisch", "Normal", "Groß", "Sehr groß")
     SelectRow("Puffer (bei langsamem Internet)", bufNames[AppSettings.bufferMode], bufNames, AppSettings.bufferMode) { AppSettings.setBufferMode(ctx, it) }
     Hint("Ein größerer Puffer lädt mehr Film im Voraus und verhindert Ruckeln bei schwacher Leitung; dafür dauert der Start etwas länger und es wird mehr Speicher gebraucht. „Automatisch“ beginnt normal und vergrößert den Puffer von selbst, wenn es mehrfach ruckelt (aktuell Stufe ${AppSettings.bufferLearned}). Gilt ab dem nächsten gestarteten Titel.")
@@ -720,19 +777,24 @@ private fun PlayerPage(ctx: Context) {
         AppSettings.setAutoFps(ctx, it)
     }
     Hint("Intro-Zeiten stammen aus der Community-Datenbank TheIntroDB und gibt es nicht für jede Serie. Die Stream-Info erscheint nur bei Filmen und Serien.")
-    SectionTitle("Zusatzbild")
+    }
+    if (tab == 4) {
     DualPrefs.init(ctx)
     SelectRow("Anordnung", DualPrefs.ARRANGE_NAMES[DualPrefs.split], DualPrefs.ARRANGE_NAMES, DualPrefs.split) { DualPrefs.set(ctx, split = it) }
     SelectRow("Fenstergröße", DualPrefs.SIZE_NAMES[DualPrefs.size], DualPrefs.SIZE_NAMES, DualPrefs.size) { DualPrefs.set(ctx, size = it) }
     SelectRow("Position", DualPrefs.CORNER_NAMES[DualPrefs.corner], DualPrefs.CORNER_NAMES, DualPrefs.corner) { DualPrefs.set(ctx, corner = it) }
     Hint("Gilt für Bild-in-Bild. Deine Auswahl wird gespeichert.")
+    }
+    if (tab == 5) {
     SourceSettingsSection(ctx)
     DeadLinksSection(ctx)
+    }
+    }
 }
 
 @Composable
 private fun DesignPage(ctx: Context) {
-    fun save(accent: Int = Look.accentIdx, custom: Int = Look.custom, bg: Int = Look.bgIdx, motion: Int = Look.motion, scale: Int = Look.uiScale, custom2: Int = Look.custom2) =
+    fun save(accent: Int = Look.accentIdx, custom: Int = Look.custom, bg: Int = Look.bgIdx, motion: Int = Look.motionChoice, scale: Int = Look.uiScale, custom2: Int = Look.custom2) =
         AppSettings.setLook(ctx, accent, custom, bg, motion, scale, custom2)
     fun col(rgb: Int) = Color(0xFF000000.toInt() or rgb)
     // Show the preview at the top right (fixed, does not scroll along); show highlighted colors only there
@@ -748,7 +810,8 @@ private fun DesignPage(ctx: Context) {
 
     // Space stays on the right for the preview
     Column(Modifier.padding(end = DesignPreview.WIDTH + 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-    SectionTitle("Fertige Designs")
+    SettingsTabs(listOf("Farbthema", "Hintergrund", "Animationen", "Anzeigegröße", "Bildschirm anpassen", "Schriftart"), "design") { tab ->
+    if (tab == 0) {
     Look.DESIGNS.chunked(3).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             row.forEach { d ->
@@ -811,7 +874,8 @@ private fun DesignPage(ctx: Context) {
         Hint("Farbe 1 färbt Knöpfe, Balken und markierte Flächen – die Schrift darauf wird automatisch hell oder dunkel, damit sie lesbar bleibt. Farbe 2 färbt Hervorhebungen, Rahmen und farbige Schrift. „Automatisch“ berechnet Farbe 2 passend zu Farbe 1.")
     }
 
-    SectionTitle("Hintergrund")
+    }
+    if (tab == 1) {
     Look.BGS.indices.chunked(2).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             row.forEach { i ->
@@ -822,14 +886,20 @@ private fun DesignPage(ctx: Context) {
         }
     }
 
+    }
+    if (tab == 2) {
     // Round 14: choice as fields (like the colors) – highlighting shows the effect in the preview, OK adopts it
     SectionTitle("Animationen")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Look.MOTION.forEachIndexed { i, n ->
-            ChoiceChip(n, Look.motion == i, onFocus = { hover(it, Lang.tr(n)) { DesignPreview.motion = i } }) { save(motion = i) }
+            ChoiceChip(n, Look.motionChoice == i, onFocus = { hover(it, Lang.tr(n)) { DesignPreview.motion = i } }) { save(motion = i) }
         }
     }
-    SectionTitle("Anzeigegröße")
+    ToggleRow("Intro beim Start", "Das animierte DubTvP-Logo beim Öffnen der App, etwa 3 Sekunden. Jede Taste überspringt es. Bei Animationen „Aus“ entfällt es.", General.introAnim) { General.setIntroAnim(ctx, it) }
+    // T-070: the choice is kept, but "Weak device" switches the animations off
+    if (DevicePerf.reduceVisuals) Hint("Aus, solange bei „Geräteleistung“ „Schwaches Gerät“ gewählt ist (Einstellungen > Allgemein).")
+    }
+    if (tab == 3) {
     Look.SCALES.indices.chunked(3).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             row.forEach { i ->
@@ -844,13 +914,15 @@ private fun DesignPage(ctx: Context) {
     Hint("Standard ist 85 %: mehr Inhalt, Elemente bleiben gut lesbar. „Automatisch“ vergrößert die App auf sehr breiten Bildschirmen.")
     Hint("Animationen „Aus“ schaltet die Vergrößerung beim Fokus ab, „Dezent“ macht sie schwächer. Das schont schwache Geräte.")
 
-    SectionTitle("Bildschirm anpassen")
+    }
+    if (tab == 4) {
     var calibrate by remember { mutableStateOf(false) }
     PillButton("Bildschirmrand einstellen", light = true, icon = AIcon.Sliders) { calibrate = true }
     Hint("Zeigt einen Rahmen mit vier Ecken am Fernseher: Stelle den Rand ein, bis alle vier Ecken sichtbar sind. Hilft, wenn dein Fernseher Menü oder Texte am Rand abschneidet.")
     if (calibrate) FitCalibration { calibrate = false }
     ToggleRow("Uhr anzeigen", null, General.showClock) { General.setShowClock(ctx, it) }
-    SectionTitle("Schriftart")
+    }
+    if (tab == 5) {
     General.FONTS.indices.chunked(3).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             row.forEach { i ->
@@ -868,17 +940,19 @@ private fun DesignPage(ctx: Context) {
     }
     Hint("Fünf klare Systemschriften, die auf jedem Gerät vorhanden sind. Die Schriftgröße wirkt zusätzlich zur Anzeigegröße.")
     }
+    }
+    }
 }
 
-@Composable
-private fun DiagPage(ctx: Context, reload: () -> Unit) {
-    val cfg = LocalConfiguration.current
+/** Diagnostics report as label and value pairs (T-055). The TV page and the phone page both show it. */
+internal fun diagReportLines(ctx: Context): List<Pair<String, String>> {
+    val cfg = ctx.resources.configuration
     val items = PlaylistStore.channels
-    val counts = remember(items) { Triple(items.count { it.kind == Kind.LIVE }, items.count { it.kind == Kind.MOVIE }, items.count { it.kind == Kind.SERIES }) }
-    val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?" }
+    val counts = Triple(items.count { it.kind == Kind.LIVE }, items.count { it.kind == Kind.MOVIE }, items.count { it.kind == Kind.SERIES })
+    val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
     val dens = ctx.resources.displayMetrics.density
     val err = Diag.lastError?.let { it + "  (" + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(Diag.lastErrorAt)) + ")" } ?: "keiner seit dem Start"
-    val lines = listOf(
+    return listOf(
         "Version" to version,
         "Installiert" to runCatching { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime)) }.getOrDefault("?"),
         "Sprache" to (Lang.code() + " · Index " + Lang.index),
@@ -891,6 +965,7 @@ private fun DiagPage(ctx: Context, reload: () -> Unit) {
         "Speicher" to (Mem.totalMb(ctx).toString() + " MB · " + listOf("wenig", "mittel", "viel")[Mem.tier(ctx)]),
         "Letzter Fehler" to err,
         "Fehler seit Start" to Diag.errorCount.toString(),
+        "Log" to Diag.history.joinToString("\n") { DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(it.first)) + "  " + it.second },
         "Bildschirm wach" to (if (ScreenAwake.isOn) Lang.tr("an") + " (" + ScreenAwake.reasons + ")" else Lang.tr("aus")) +
             ScreenAwake.history.joinToString("") {
                 "\n" + DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(it.first)) + "  " +
@@ -899,30 +974,96 @@ private fun DiagPage(ctx: Context, reload: () -> Unit) {
         "Weiterschauen" to (ResumeLog.also { it.init(ctx) }.lines.take(12).joinToString("\n") { ResumeLog.display(it) }.ifBlank { "noch nichts gemerkt" }),
         "Letzter Absturz" to (CrashLog.last(ctx)?.let { it.first + "  (" + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it.second)) + ")" } ?: "keiner")
     )
-    lines.forEach { (k, v) ->
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(k, color = Muted, fontSize = 16.sp, modifier = Modifier.width(170.dp))
-            Text(v, color = Color.White, fontSize = 16.sp, modifier = Modifier.widthIn(max = 640.dp))
-        }
-    }
-    // Hint before the buttons: text below the last button never scrolls the list into view (nothing below is selectable)
-    Hint("Der Bericht enthält keine Adressen, Benutzernamen oder Passwörter. Er wird nur in die Zwischenablage kopiert und nirgendwohin gesendet.")
-    Hint("Auf dem Fernseher lässt sich die Zwischenablage oft nicht nutzen: Unter Einstellungen > Speicher > „Übertragung im WLAN starten“ kannst du den Bericht am Handy öffnen (Seite „Letzten Absturzbericht anzeigen“) und dort kopieren.")
+}
+
+@Composable
+private fun DiagPage(ctx: Context) {
+    val lines = diagReportLines(ctx)
+    val shown = lines.filter { it.first != "Log" || it.second.isNotEmpty() }
+    // T-079: the report to the phone uses the transfer page of "Auf ein anderes Gerät übertragen" (its report entry shows the whole report)
+    var serving by remember { mutableStateOf(false) }
+    val ip = remember { PhoneImport.localIp() }
+    val server = remember { PhoneImport { }.apply { crash = { phoneDiagReport(ctx) } } }
+    DisposableEffect(Unit) { onDispose { server.stop() } }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        PillButton("Playlist neu laden", light = true, icon = AIcon.Refresh) { reload() }
         PillButton("Bericht kopieren") {
-            val text = lines.joinToString("\n") { it.first + ": " + it.second }
+            val text = shown.joinToString("\n") { it.first + ": " + it.second }
             runCatching {
                 val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("IPVIO Diagnose", text))
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("DubTvP Diagnose", text))
+            }
+        }
+        if (!serving) PillButton("Am Handy öffnen", light = true, icon = AIcon.Phone) { serving = server.start() }
+        else PillButton("Am Handy beenden", light = true) { server.stop(); serving = false }
+    }
+    // T-102: no "Reload playlist" here any more (the same button is in Settings > Playlists); a running load still shows here
+    PlaylistLoadInline()   // T-100
+    if (serving) {
+        Column(
+            Modifier.clip(RoundedCornerShape(DS.RadiusM)).background(Color(0x14FFFFFF)).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (ip == null) Text("Das Gerät ist nicht mit einem WLAN verbunden.", color = Color(0xFFFFB86B), fontSize = 16.sp)
+            else {
+                Text("Am Handy (im selben WLAN) öffnen:", color = Muted, fontSize = 15.sp)
+                val addr = "http://$ip:${server.port}/transfer"
+                Text(addr, color = Accent2, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, raw = true)
+                QrWithLabel(addr)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Code", color = Muted, fontSize = 16.sp)
+                    Text(server.code, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, raw = true)
+                }
+                Text("Auf dem Handy: „Letzten Absturzbericht anzeigen“ öffnen. Dort steht der ganze Bericht als Text und lässt sich markieren und kopieren.", color = Muted, fontSize = 14.sp)
+            }
+        }
+    }
+    Hint("Der Bericht enthält keine Adressen, Benutzernamen oder Passwörter. „Bericht kopieren“ legt ihn nur in die Zwischenablage des Fernsehers. Zum Schicken am Handy nutze „Am Handy öffnen“.")
+    // T-079: the whole report is one focus stop. Up and Down scroll it; at the top or the bottom the focus leaves the box.
+    // Before, every line was a focus stop, so the remote needed many presses to get to the end.
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var logFocused by remember { mutableStateOf(false) }
+    Box(
+        Modifier.fillMaxWidth().height(380.dp)
+            .clip(RoundedCornerShape(DS.RadiusM))
+            .background(Color(0x0DFFFFFF))
+            .border(2.dp, if (logFocused) Color.White else Color.Transparent, RoundedCornerShape(DS.RadiusM))
+            .padding(16.dp)
+            .onFocusChanged { logFocused = it.isFocused }
+            .focusable()
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown || (e.key != Key.DirectionDown && e.key != Key.DirectionUp)) return@onPreviewKeyEvent false
+                val down = e.key == Key.DirectionDown
+                if (down && scroll.value >= scroll.maxValue) false
+                else if (!down && scroll.value <= 0) false
+                else { scope.launch { scroll.animateScrollBy(if (down) 160f else -160f) }; true }
+            }
+            .verticalScroll(scroll)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            shown.forEach { (k, v) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text(k, color = Muted, fontSize = 16.sp, modifier = Modifier.width(170.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        v.split("\n").forEach { line -> Text(line, color = Color.White, fontSize = 16.sp, modifier = Modifier.widthIn(max = 640.dp)) }
+                    }
+                }
             }
         }
     }
 }
 
+/** Text for the phone page (T-055): the last crash report if there is one, then the whole diagnostics report. */
+internal fun phoneDiagReport(ctx: Context): String {
+    // Labels in the language of the TV (T-055); values are the device's own texts
+    val crash = ImportFiles.crashText(ctx)?.takeIf { it.isNotBlank() }?.let { Lang.tr("Letzter Absturz") + "\n" + it + "\n\n" } ?: ""
+    return crash + diagReportLines(ctx).filter { it.first != "Log" || it.second.isNotEmpty() }.joinToString("\n") { Lang.tr(it.first) + ": " + it.second }
+}
+
 @Composable
 private fun AudioPage(ctx: Context) {
     TrackSettingsSection(ctx)
+    AudioLevelSettingsSection(ctx)
     // Round 14: subtitle style with live preview. Highlighting shows the effect immediately in the picture above, OK adopts it.
     Text("Untertitel-Stil", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     var pSize by remember { mutableStateOf<Int?>(null) }
@@ -981,19 +1122,9 @@ private fun SubtitlePreview(size: Int, color: Int, bg: Int, edge: Int) {
 private val OUTLINE_OFFSETS = listOf(-1.5f to 0f, 1.5f to 0f, 0f to -1.5f, 0f to 1.5f, 1f to 1f, -1f to -1f, 1f to -1f, -1f to 1f)
 
 @Composable
-private fun FilterPage(ctx: Context, onLanguages: () -> Unit) {
-    ToggleRow("Automatische Genres", "Aus = Kategorien deines Anbieters (Standard). Umschalten geht auch direkt in der Ansicht „Kategorien“.", AppSettings.ipvioFilter) { AppSettings.set(ctx, it) }
-    val all = PlaylistStore.channels
-    val vod = remember(all) { all.count { it.kind != Kind.LIVE } }
-    if (!Classifier.supported(vod)) Hint("Deine Bibliothek ist für automatische Genres zu groß (über 60.000 Filme und Serien). Es werden die Kategorien deines Anbieters verwendet. Blende unter „Playlists“ > „Sprachen der Inhalte“ Sprachen aus, die du nicht brauchst – dann passt es wieder.")
-    Hint("Automatische Genres sortieren Titel nach Genre (Anime = Animation aus Japan). Beim ersten Mal dauert das einige Minuten, danach ist alles gespeichert. Aus = die Kategorien deines Anbieters in der Reihenfolge deines Anbieters. In der Ansicht „Kategorien“ kannst du jederzeit zwischen beiden wechseln.")
-    if (!MetaRepo.enabled()) Text("Automatische Genres brauchen einen TMDB-Schlüssel (Einstellungen > API-Schlüssel).", color = DS.Danger, fontSize = 15.sp)
-    if (Classifier.running) Text("${Classifier.phase} werden geladen … ${Classifier.progress} / ${Classifier.total}", color = Accent2, fontSize = 15.sp)
-    SectionTitle("Sprachen der Inhalte")
-    Hint("Welche Sprachen geladen werden, stellst du unter „Playlists“ ein – das bestimmt, was aus der Playlist geladen wird.")
-    PillButton("Sprachen der Inhalte öffnen", icon = AIcon.Globe) { onLanguages() }
-    // Switches below only change a draft; it is saved once with "Apply" (or when leaving the page), so the playlist
-    // is not filtered again after every single tick.
+private fun FilterPage(ctx: Context) {
+    // Switches of the "groups" and "categories" tabs only change a draft; it is saved once with "Apply" (or when leaving
+    // the page), so the playlist is not filtered again after every single tick. The draft survives a change of tab.
     IgnoredGroups.init(ctx)
     val ver = IgnoredGroups.version
     val base = remember(ver) { IgnoredGroups.snapshot() }
@@ -1003,8 +1134,36 @@ private fun FilterPage(ctx: Context, onLanguages: () -> Unit) {
     DisposableEffect(Unit) {
         onDispose { val (b, dr) = latest; IgnoredGroups.applyDraft(ctx, dr - b, b - dr) }
     }
-    IgnoredGroupsSection(d)
-    CategoryFilterSection(d)
+    // One place for everything that filters the playlist. The tabs, from the biggest cut to the smallest:
+    SettingsTabs(listOf("Sprachen der Inhalte", "Gruppen ignorieren", "Kategorien ein- und ausblenden", "Automatische Genres"), "filter") { tab ->
+        when (tab) {
+            0 -> {
+                Hint("1. What is loaded at all: languages you switch off are not read from the playlist, which saves memory and makes big playlists faster. Changing it loads the playlist again.")
+                LanguageFilterSection(ctx)
+            }
+            1 -> {
+                Hint("2. Hide whole bundles at once, by the tag of your provider (for example every category that starts with \"TR |\"). It works instantly, without reloading.")
+                IgnoredGroupsSection(d)
+            }
+            2 -> {
+                Hint("3. Hide single categories, or search for a name and switch all hits at once. It works instantly, without reloading. Groups and categories use the same hide list, so what you hide in either tab adds up.")
+                CategoryFilterSection(d)
+            }
+            else -> GenresFilterBlock(ctx)
+        }
+    }
+}
+
+/** Automatic genres (TMDB), as a tab of the filter page. */
+@Composable
+private fun GenresFilterBlock(ctx: Context) {
+    ToggleRow("Automatische Genres", "Aus = Kategorien deines Anbieters (Standard). Umschalten geht auch direkt in der Ansicht „Kategorien“.", AppSettings.ipvioFilter) { AppSettings.set(ctx, it) }
+    val all = PlaylistStore.channels
+    val vod = remember(all) { all.count { it.kind != Kind.LIVE } }
+    if (!Classifier.supported(vod)) Hint("Deine Bibliothek ist für automatische Genres zu groß (über 60.000 Filme und Serien). Es werden die Kategorien deines Anbieters verwendet. Blende unter „Playlists“ > „Sprachen der Inhalte“ Sprachen aus, die du nicht brauchst – dann passt es wieder.")
+    Hint("Automatische Genres sortieren Titel nach Genre (Anime = Animation aus Japan). Beim ersten Mal dauert das einige Minuten, danach ist alles gespeichert. Aus = die Kategorien deines Anbieters in der Reihenfolge deines Anbieters. In der Ansicht „Kategorien“ kannst du jederzeit zwischen beiden wechseln.")
+    if (!MetaRepo.enabled()) Text("Automatische Genres brauchen einen TMDB-Schlüssel (Einstellungen > API-Schlüssel).", color = DS.Danger, fontSize = 15.sp)
+    if (Classifier.running) Text("${Classifier.phase} werden geladen … ${Classifier.progress} / ${Classifier.total}", color = Accent2, fontSize = 15.sp)
 }
 
 /** Unsaved "ignore" switches of the filter page, shared by both sections. */
@@ -1048,7 +1207,6 @@ private fun CategoryFilterSection(d: IgnoreDraft) {
         }
     }
     if (groups.values.all { it.isEmpty() }) return
-    SectionTitle("Kategorien ein- und ausblenden")
     Hint("Blende einzelne Kategorien aus oder schalte alle aus und nur die gewünschten wieder ein. Ausgeblendete Kategorien verschwinden sofort überall, ohne die Playlist neu zu laden.")
     IgnoreDraftBar(d)
     val names = mapOf(Kind.MOVIE to "Filme", Kind.SERIES to "Serien", Kind.LIVE to "Live-TV")
@@ -1132,7 +1290,6 @@ private fun IgnoredGroupsSection(d: IgnoreDraft) {
             out
         }
     }
-    SectionTitle("Gruppen ignorieren")
     Hint("Titel und Sender sind nach der Kennung deines Anbieters gebündelt (z. B. „TR |“, „[EN]“, „AR:“). Schalte Bündel aus, die du nicht brauchst: Sie verschwinden sofort überall, ohne die Playlist neu zu laden. Ausgeschaltet heißt ignoriert. Hilft dort, wo der Sprachfilter eine Kennung nicht erkennt.")
     if (stats.isEmpty() || stats.values.all { it.isEmpty() }) { Hint("Noch keine Playlist geladen."); return }
     IgnoreDraftBar(d)
@@ -1181,7 +1338,6 @@ private fun LanguageFilterSection(ctx: Context) {
         big = !PlaylistStore.fits(draft)
         LangFilter.setAndApply(ctx, draft)
     }
-    SectionTitle("Sprachen der Inhalte")
     Hint("Blende Sprachen aus, die du nicht brauchst – sie verschwinden dann überall: Startseite, Filme, Serien, Live-TV und Suche. Erkannt wird die Kennzeichnung deines Anbieters (z. B. „DE |“, „[TR]“, „GERMAN“). Das ist bei IPTV-Anbietern die Sprache der Tonspur, nicht das Herkunftsland des Films.")
     if (list.isEmpty()) { Hint("Noch keine Playlist geladen."); return }
     Hint("Ausgeblendete Sprachen werden gar nicht erst geladen. Das spart viel Arbeitsspeicher und macht große Playlists schneller.")
@@ -1231,18 +1387,29 @@ private fun LivePage(ctx: Context) {
     Text("TV-Programm (EPG)", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     Text("Programm bei $xtream von ${counts.first} Sendern möglich", color = Muted, fontSize = 15.sp)
     Text("XMLTV: ${Xmltv.status}", color = Accent2, fontSize = 15.sp)
+    ToggleRow("Genre-Kategorien in Live TV", "Sport, Filme, Dokumentationen, Kinder, Nachrichten und Musik stehen vor den Kategorien deines Anbieters. Aus = nur die Kategorien deines Anbieters, in seiner Reihenfolge, direkt nach „Alle Sender“.", LiveSettings.genres) { LiveSettings.setGenres(ctx, it) }
     ToggleRow("Sender-Qualitäten bündeln", "Derselbe Sender in 8K, 4K, FHD, HD und SD erscheint als eine Zeile. OK startet die beste Qualität, die anderen wählst du im Menü des Senders (OK gedrückt halten).", General.bundleLive) { General.setBundleLive(ctx, it) }
     val rowSizes = listOf("Klein", "Normal", "Groß")
     SelectRow("Senderzeilen", rowSizes[General.channelRowSize], rowSizes, General.channelRowSize) { General.setChannelRowSize(ctx, it) }
     Hint("Kleinere Zeilen zeigen mehr Sender auf einmal, das hilft auf großen Fernsehern. Größere Zeilen lassen sich aus der Ferne leichter lesen.")
+    // T-026: Québec first, in the Bell Fibe order
+    ToggleRow("Québec zuerst (Reihenfolge wie Bell)", "Die Sender aus Québec und Kanada stehen oben, in der Reihenfolge von Bell Fibe: ICI Radio-Canada, Noovo, TVA, Télé-Québec, RDS … Alle anderen Sender folgen in der Reihenfolge des Anbieters.", General.qcOrder) { General.setQcOrder(ctx, it) }
+    if (General.qcOrder) {
+        val regions = listOf("Montréal", "Stadt Québec", "Sherbrooke", "Gatineau / Outaouais")
+        SelectRow("Region der Lokalsender", regions[General.qcRegion], regions, General.qcRegion) { General.setQcRegion(ctx, it) }
+        Hint("Hat ein Sender mehrere Regionalversionen (z. B. TVA Québec, TVA Montréal), steht die gewählte Region zuerst.")
+    }
+    // T-039: one copy per live channel, the best quality
+    ToggleRow("Senderliste bereinigen (nur beste Qualität)", "Viele Anbieter führen denselben Sender mehrfach (SD, HD, 4K, in mehreren Kategorien). Es bleibt nur die beste Kopie: 4K vor FHD vor HD. Ein Sender, den es nur in SD gibt, bleibt. Regionalversionen bleiben alle.", General.liveDedup) { General.setLiveDedup(ctx, it) }
     Hint("Die App sucht die Programmdaten automatisch (Xtream-Schnittstelle oder XMLTV-Adresse aus der Playlist). Wenn dein Anbieter eine eigene XMLTV-Adresse nennt, trage sie hier ein.")
     Field(url, { url = it }, "https://…/xmltv.php?username=…&password=…")
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PillButton("Speichern & laden", light = true) {
             Xmltv.setCustom(ctx, url)
-            Xmltv.start(ctx, PlaylistStore.epgUrls, PlaylistStore.channels)
+            Xmltv.start(ctx, PlaylistStore.epgUrls, PlaylistStore.channels, force = true)
         }
-        PillButton("Neu laden") { Xmltv.start(ctx, PlaylistStore.epgUrls, PlaylistStore.channels) }
+        // T-093: a reload by hand always downloads the guide again (the stored copy is skipped)
+        PillButton("Neu laden") { Xmltv.start(ctx, PlaylistStore.epgUrls, PlaylistStore.channels, force = true) }
     }
     Spacer(Modifier.height(4.dp))
     Text("Favoriten: ${Library.favs.size} Sender · ${CatFavs.list.size} Kategorien", color = Color.White, fontSize = 17.sp)
@@ -1250,18 +1417,15 @@ private fun LivePage(ctx: Context) {
     ChannelListsSection(ctx)
     CatchupSection()
     LiveBufferSection(ctx)
+    PlayerButtonsSection(ctx)   // T-062
     ReminderSettingsSection(ctx)
 }
 
 @Composable
-private fun PlaylistPage(ctx: Context, onAdd: () -> Unit, reload: () -> Unit) {
+private fun PlaylistPage(ctx: Context, onAdd: () -> Unit, reload: () -> Unit, onFilter: () -> Unit) {
     val scope = rememberCoroutineScope()
+    // Index of the playlist in the edit window (-1 = closed)
     var editing by remember { mutableIntStateOf(-1) }
-    var name by remember { mutableStateOf("") }
-    // Editing the backup servers of an Xtream playlist
-    var editingB by remember { mutableIntStateOf(-1) }
-    var backups by remember { mutableStateOf(backupList(emptyList())) }
-    var backupErr by remember { mutableStateOf<String?>(null) }
     PlaylistStore.savedUrl(ctx)
     if (Secrets.plainFallback) Hint("Dieses Gerät hat keinen sicheren Schlüsselspeicher: Playlist-Adressen mit Zugangsdaten werden unverschlüsselt gespeichert.")
     Text("Meine Playlists (${PlaylistStore.lists.size})", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -1274,70 +1438,63 @@ private fun PlaylistPage(ctx: Context, onAdd: () -> Unit, reload: () -> Unit) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text(pl.name + if (isActive) "  ·  " + Lang.tr("Hauptliste") else if (shown) "  ·  " + Lang.tr("zusätzlich angezeigt") else "", color = if (isActive || shown) Accent2 else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, raw = true)
-                Text(PlaylistStore.hostOf(pl.url), color = Muted, fontSize = 13.sp, maxLines = 1)
-                val nb = if (editingB == i) 0 else PlaylistStore.backups(ctx, pl.url).size
+                // Source type and content mode, visible without opening the edit window (a "Live TV only" list has no movies)
+                val srcType = when { StalkerLogic.parse(pl.url) != null -> "Stalker"; XtreamLogic.fromUrl(pl.url) != null -> "Xtream"; else -> "M3U" }
+                val plMode = PlaylistMode.version.let { PlaylistMode.get(ctx, pl.url) }   // version: redraw after a change
+                Text(PlaylistStore.hostOf(pl.url) + "  ·  " + srcType + (if (plMode != PlaylistMode.ALL) "  ·  " + Lang.tr(PlaylistMode.labels[plMode]) else ""),
+                    color = if (plMode != PlaylistMode.ALL) Accent2 else Muted, fontSize = 13.sp, maxLines = 1, raw = true)
+                // #111: channels, movies and series of this playlist as last loaded (nothing until it is loaded once)
+                PlaylistStore.typeCounts(ctx, pl.url)?.let { t ->
+                    Text(PlaylistCountLogic.summary(t, Lang.tr("Live TV"), Lang.tr("Filme"), Lang.tr("Serien")), color = Muted, fontSize = 13.sp, maxLines = 1)
+                }
+                val nb = PlaylistStore.backups(ctx, pl.url).size
                 if (nb > 0) Text("Backup-Server: $nb", color = Muted, fontSize = 13.sp, maxLines = 1)
                 val down = PlaylistStore.downServers(ctx, pl.url)
                 if (down.isNotEmpty()) Text("Nicht erreichbar: " + down.joinToString(", "), color = Color(0xFFFF8A80), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            // "Show as well" can no longer be switched on (1.4.2); playlists already shown can still be switched off
-            if (!isActive && shown) SmallPill("Nicht mehr zusätzlich anzeigen") {
-                PlaylistStore.setShown(ctx, i, false)
-                scope.launch { PlaylistStore.applyMulti(ctx) }
+            // Reload and Edit; everything else is in the edit window (T-048)
+            if (PlaylistStore.reloadingOther == pl.url) Text("Wird neu geladen …", color = Accent2, fontSize = 14.sp)
+            // Download this playlist again (the main list is reloaded where it is; another one is refreshed in the background)
+            // Content mode not "all": one press loads movies and series again (same steps as "Apply" in the edit window)
+            if (PlaylistMode.version.let { PlaylistMode.get(ctx, pl.url) } != PlaylistMode.ALL) SmallPill("Alle Inhalte zeigen") {
+                PlaylistMode.set(ctx, pl.url, PlaylistMode.ALL)
+                if (isActive) PlaylistStore.modeChanged(ctx)
+                else PlaylistStore.reloadOtherAsync(ctx, i)
             }
-            if (!isActive) SmallPill("Zur Hauptliste machen") {
-                PlaylistStore.activate(ctx, i)
-                scope.launch { PlaylistStore.load(ctx, pl.url, false) }
-            }
-            // Content mode (Wishbox): Live TV + VOD / Live TV only / VOD only, cycles on OK
-            val mode = remember(PlaylistMode.version, pl.url) { PlaylistMode.get(ctx, pl.url) }
-            SmallPill(PlaylistMode.labels[mode]) {
-                PlaylistMode.set(ctx, pl.url, (mode + 1) % PlaylistMode.labels.size)
-                // Parsed again from the stored list without network (the mode is applied while loading, saves memory)
-                scope.launch { if (!PlaylistStore.reapplyLanguages(ctx)) PlaylistStore.applyMode(ctx) }
-            }
-            SmallPill("Umbenennen") { editing = i; name = pl.name }
-            if (XtreamLogic.fromUrl(pl.url) != null) SmallPill("Backup-Server") {
-                val b = PlaylistStore.backups(ctx, pl.url)
-                editingB = i; backups = backupList(b); backupErr = null
-            }
-            SmallPill("Löschen") {
-                val wasActive = isActive
-                editingB = -1
-                PlaylistStore.remove(ctx, i)
-                if (PlaylistStore.lists.isEmpty()) onAdd()
-                else if (wasActive) {
-                    val u = PlaylistStore.lists[PlaylistStore.active].url
-                    scope.launch { PlaylistStore.load(ctx, u, false) }
-                }
-            }
+            SmallPill("Neu laden", icon = AIcon.Refresh) { if (isActive) reload() else PlaylistStore.reloadOtherAsync(ctx, i) }
+            SmallPill("Bearbeiten") { editing = i }
         }
     }
     PlaylistStore.extraError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 15.sp) }
-    if (editing >= 0) {
-        Field(name, { name = it }, "Name der Playlist")
-        PillButton("Name speichern", light = true) { PlaylistStore.rename(ctx, editing, name); editing = -1 }
-    }
-    if (editingB in PlaylistStore.lists.indices) {
-        XtreamLogic.fromUrl(PlaylistStore.lists[editingB].url)?.base?.let { main ->
-            Text("Hauptserver: $main", color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            HostHealthLine(main)
-        }
-        BackupFields(backups)
-        PillButton("+ Backup-Server") { backups.add("") }
-        Hint(BACKUP_HINT)
-        backupErr?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 15.sp) }
-        PillButton("Backup-Server speichern", light = true) {
-            if (!backupsValid(backups)) backupErr = BACKUP_INVALID
-            else { PlaylistStore.setBackups(ctx, PlaylistStore.lists[editingB].url, backups.toList()); editingB = -1 }
-        }
-    }
+    if (editing in PlaylistStore.lists.indices) PlaylistEditDialog(ctx, editing, scope, onAdd) { editing = -1 }
+    // T-082: edit the playlists (name, main server, backup servers, content) on the phone
+    var phoneEdit by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PillButton("+ Weitere Playlist hinzufügen", light = true) { onAdd() }
         PillButton("Aktive Playlist neu laden", icon = AIcon.Refresh) { reload() }
+        PillButton("Mit Handy bearbeiten", light = true) { phoneEdit = true }
     }
-    LanguageFilterSection(ctx)
+    // T-100: live status of the reload right below the buttons (the full loading screen does not appear while a list is shown)
+    PlaylistLoadInline()
+    PlaylistStore.refreshError?.let { Text(Lang.tr("Aktualisierung fehlgeschlagen: {0}").replace("{0}", Lang.tr(it)), color = DS.Danger, fontSize = 15.sp, raw = true) }
+    // Stored list broken or incomplete (e.g. a cut-off download): forget everything stored and download it again
+    if (PlaylistStore.lists.isNotEmpty()) {
+        ConfirmPill("Playlist komplett neu laden") { scope.launch { PlaylistStore.reloadFromScratch(ctx) } }
+        PillButton("Mit Handy bearbeiten", light = true) { phoneEdit = true }
+        Hint("Discards everything stored for the active playlist and downloads it again from the provider. Helps when categories or channels are missing. Name, backup servers and language selection are kept.")
+    }
+    if (phoneEdit) PhoneEditDialog { phoneEdit = false }
+    // The language filter lives on the filter page now (Genres & categories), together with the other filters
+    SectionTitle("Sprachen der Inhalte")
+    Hint("Which languages are loaded, and which groups and categories are hidden, is set on the page Genres & categories.")
+    SectionTitle("Serien")
+    ToggleRow("Staffeln zusammenfassen", "Manche Anbieter führen jede Staffel als eigene Serie („Show S01“, „Show S02“). Ein: diese Staffeln erscheinen als eine Serie. Gilt für Xtream-Playlists. Verlauf und „Meine Liste“ dieser Serien beginnen neu; die alten Einträge bleiben erhalten, wenn du es wieder ausschaltest.", AppSettings.mergeSeasons) {
+        AppSettings.setMergeSeasons(ctx, it)
+        LangFilter.setAndApply(ctx, LangFilter.hidden)   // read the stored list again with the new option
+    }
+    PillButton("Sprachen der Inhalte öffnen", icon = AIcon.Globe) { onFilter() }
     SectionTitle("Automatisch aktualisieren")
+    Hint("Gilt für alle Playlists ohne eigenen Plan. Einen eigenen Plan stellst du bei „Bearbeiten“ einer Playlist ein.")
     val modes = listOf("Bei jedem Start", "Alle paar Stunden", "Täglich", "Wöchentlich", "Nur von Hand")
     SelectRow("Playlist aktualisieren", modes[General.refreshMode], modes, General.refreshMode) { General.setPlan(ctx, mode = it) }
     if (General.refreshMode == 1) {
@@ -1393,6 +1550,11 @@ private fun ProfilesPage(ctx: Context, onExit: () -> Unit) {
     }
     Text("Aktiv: " + Profiles.activeName(), color = Accent2, fontSize = 18.sp, fontWeight = FontWeight.Bold)
     Hint("Jedes Profil hat eigenen Verlauf, eigene Favoriten, Ansicht, Player-Einstellungen und eigenen Jugendschutz. Playlist, Sprache und Aktualisierung sind für alle gleich.")
+    // T-079: PIN flow of one profile: 0 = current PIN (change only), 1 = new PIN, 2 = repeat it
+    var pinFor by remember { mutableIntStateOf(-1) }
+    var pinStep by remember { mutableIntStateOf(1) }
+    var firstPin by remember { mutableStateOf<String?>(null) }
+    var pinMsg by remember { mutableStateOf<String?>(null) }
     Profiles.list.toList().forEach { p ->
         val isActive = p.id == Profiles.active
         Row(
@@ -1405,8 +1567,12 @@ private fun ProfilesPage(ctx: Context, onExit: () -> Unit) {
                 style = androidx.compose.ui.text.TextStyle(color = if (isActive) Accent2 else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
+            if (Parental.hasPinFor(ctx, p.id)) AppIcon(AIcon.Lock, Accent2, size = 22.dp)
             if (!isActive) SmallPill("Wechseln") { Profiles.switchTo(ctx, p.id) }
             SmallPill("Umbenennen") { editing = p.id; name = p.name }
+            SmallPill(if (Parental.hasPinFor(ctx, p.id)) "PIN ändern" else "PIN hinzufügen") {
+                pinFor = p.id; pinStep = if (Parental.hasPinFor(ctx, p.id)) 0 else 1; firstPin = null; pinMsg = null
+            }
             if (!isActive && p.id != 0) ConfirmPill("Löschen") { Profiles.remove(ctx, p.id) }
         }
     }
@@ -1414,7 +1580,31 @@ private fun ProfilesPage(ctx: Context, onExit: () -> Unit) {
         Field(name, { name = it }, "Name des Profils")
         PillButton("Name speichern", light = true) { Profiles.rename(ctx, editing, name); editing = -1 }
     }
+    // T-079: the PIN is set per profile with its own button (not right after "Add profile")
     if (Profiles.list.size < Profiles.MAX) PillButton("Profil hinzufügen") { Profiles.add(ctx) }
+    Hint("Ein Profil mit PIN lässt sich nur mit dieser PIN öffnen. Die PIN setzt du bei dem Profil mit „PIN hinzufügen“. Das Schloss zeigt, welche Profile eine PIN haben.")
+    if (pinFor >= 0) {
+        val pinName = Profiles.list.firstOrNull { it.id == pinFor }?.let { Profiles.displayName(it) } ?: ""
+        val title = when (pinStep) {
+            0 -> Lang.tr("Aktuelle PIN für „{0}“").replace("{0}", pinName)
+            2 -> Lang.tr("PIN wiederholen")
+            else -> Lang.tr("Neue PIN für „{0}“").replace("{0}", pinName)
+        }
+        PinPad(title, Lang.tr("4 Ziffern. Ein Profil mit PIN öffnest du nur mit dieser PIN."), pinMsg,
+            { p ->
+                if (pinStep == 0) {
+                    if (Parental.verifyFor(ctx, pinFor, p)) { pinStep = 1; pinMsg = null } else { pinMsg = Parental.pinError() }
+                } else if (pinStep == 1) {
+                    firstPin = p; pinStep = 2; pinMsg = null
+                } else {
+                    if (ParentalLogic.confirmed(firstPin.orEmpty(), p)) {
+                        Parental.setPinFor(ctx, pinFor, p); pinFor = -1; pinMsg = null
+                    } else { pinStep = 1; pinMsg = Lang.tr("Die PINs stimmen nicht überein") }
+                }
+            },
+            { pinFor = -1; pinMsg = null }
+        )
+    }
     ToggleRow("Beim Start fragen: Wer schaut?", "Zeigt beim Öffnen der App die Profilauswahl, sobald es mehr als ein Profil gibt.", Profiles.askAtStart) { Profiles.setAsk(ctx, it) }
     Hint("Beim Wechseln startet die App kurz neu.")
 }
@@ -1527,7 +1717,7 @@ private fun ApiKeysPhoneEntry(ctx: Context, onKeys: (Map<String, String>) -> Uni
                     Text("Code", color = Muted, fontSize = 16.sp)
                     Text(server.code, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, raw = true)
                 }
-                if (received) Text("Schlüssel vom Handy erhalten und gespeichert. Jetzt „Speichern und prüfen“ drücken.", color = Accent2, fontSize = 16.sp)
+                if (received) StatusLine("Schlüssel vom Handy erhalten und gespeichert. Jetzt „Speichern und prüfen“ drücken.")
             }
         }
     }
@@ -1535,10 +1725,10 @@ private fun ApiKeysPhoneEntry(ctx: Context, onKeys: (Map<String, String>) -> Uni
 
 @Composable
 private fun AboutPage(ctx: Context) {
-    Text("IPVIO Stream · Version " + appVersion(ctx), color = Color.White, fontSize = 18.sp)
-    Hint("IPVIO Stream ist ein Player und liefert selbst keine Inhalte. Nutze nur Quellen, für die du eine Berechtigung hast.")
+    Text("DubTvP · Version " + appVersion(ctx), color = Color.White, fontSize = 18.sp)
+    Hint("DubTvP ist ein Player und liefert selbst keine Inhalte. Nutze nur Quellen, für die du eine Berechtigung hast.")
     Hint("Dieses Produkt verwendet die TMDB-API, wird aber nicht von TMDB unterstützt oder zertifiziert. Wertungen: OMDb. Intro-Zeiten: TheIntroDB.")
-    Hint("IPVIO Stream ist freie Software unter der GNU General Public License v3 (GPL-3.0). Verwendete Bibliotheken: AndroidX/Jetpack Compose, Media3 (Apache 2.0), OkHttp, Coil (Apache 2.0), Jellyfin FFmpeg-Decoder (GPL-3.0), Schriften Outfit und Inter (SIL Open Font License).")
+    Hint("DubTvP ist freie Software unter der GNU General Public License v3 (GPL-3.0). Verwendete Bibliotheken: AndroidX/Jetpack Compose, Media3 (Apache 2.0), OkHttp, Coil (Apache 2.0), Jellyfin FFmpeg-Decoder (GPL-3.0), Schriften Outfit und Inter (SIL Open Font License).")
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PillButton("Systemeinstellungen der App") {
             runCatching {
@@ -1608,7 +1798,6 @@ private fun UpdateSection(ctx: Context) {
     val scope = rememberCoroutineScope()
     Text("Installiert: Version " + AppUpdate.currentName(ctx), color = Muted, fontSize = 16.sp)
     ToggleRow("Automatisch nach Updates suchen", "Einmal am Tag. Ein neues Update erscheint in der Glocke oben rechts.", auto) { auto = it; AppUpdate.setAuto(ctx, it) }
-    Hint("Die Schlüssel bleiben nur auf diesem Gerät. Nach dem Eintragen die App einmal neu starten, damit alle Bereiche die Infos laden. Intro- und Abspann-Zeiten kommen von TheIntroDB und brauchen keinen Schlüssel.")
     // Buttons last: text below the last focusable element was cut off at the bottom of the page
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PillButton(if (busy) "Bitte warten …" else "Jetzt nach Update suchen") {
@@ -1629,9 +1818,37 @@ private fun UpdateSection(ctx: Context) {
             }
         }
     }
-    if (status.isNotBlank()) Text(status, color = Muted, fontSize = 16.sp)
+    StatusLine(status, color = Muted)
     Hint("Updates kommen von der Projektseite auf GitHub. Deine Playlists, Favoriten, der Verlauf und die Einstellungen bleiben bei einem Update erhalten. Android fragt vor der Installation einmal nach.")
     var url by remember { mutableStateOf(AppUpdate.url(ctx).takeIf { it != AppUpdate.DEFAULT_URL }.orEmpty()) }
     Field(url, { url = it; AppUpdate.setUrl(ctx, it) }, "Eigene Update-Adresse (leer = GitHub)")
 }
 
+
+/** Private categories (T-028): list with "Nicht mehr privat" and the switch for parental-flagged categories. */
+@Composable
+private fun PrivateCatsSection(ctx: Context) {
+    PrivateCats.init(ctx)
+    SectionTitle("Private Kategorien")
+    Hint("Titles from a private category only show inside that category: not in history, continue watching, \"All …\", genres, search or the home pages. Make a category private in Live TV, Movies or Series with the menu key (or a long OK) on the category.")
+    ToggleRow(
+        "Jugendschutz-Kategorien immer privat",
+        "Alles, was der Jugendschutz erkennt, wird wie eine private Kategorie behandelt.",
+        PrivateCats.parental
+    ) { PrivateCats.setParental(ctx, it) }
+    val v = PrivateCats.version
+    val keys = remember(v) { PrivateCats.keys.toList() }
+    if (keys.isEmpty()) Text("Keine privaten Kategorien.", color = Muted, fontSize = 15.sp)
+    else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (k in keys) {
+            val i = k.indexOf('\t')
+            val kind = if (i > 0) runCatching { Kind.valueOf(k.substring(0, i)) }.getOrNull() else null
+            val group = if (i > 0) k.substring(i + 1) else k
+            val kindLabel = when (kind) { Kind.LIVE -> "Live TV"; Kind.MOVIE -> "Filme"; Kind.SERIES -> "Serien"; null -> "" }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(Lang.tr(kindLabel) + "  ·  " + group, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 560.dp))
+                if (kind != null) SmallPill("Nicht mehr privat") { privateToggle(ctx, kind, group) }
+            }
+        }
+    }
+}
