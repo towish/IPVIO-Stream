@@ -5,6 +5,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
@@ -14,6 +15,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,8 +47,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun MenuIcon(id: Int, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(26.dp)) {
+fun MenuIcon(id: Int, color: Color, modifier: Modifier = Modifier, iconSize: androidx.compose.ui.unit.Dp = 26.dp) {
+    Canvas(modifier.size(iconSize)) {
         val s = size.minDimension
         // Stroke width in proportion to size (like the outline icons in the design)
         val sw = Stroke(width = maxOf(1.4.dp.toPx(), s * 0.085f), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -260,6 +262,38 @@ fun Sidebar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier, activeFocus: Foc
         return
     }
 
+    // T-123 (maintainer: "implement the left bar, not the rest"): the LEFT bar in icons-only mode takes the
+    // guides' form — a floating glass pill with the player menus' round buttons (Dock spec), the focused
+    // section's name in pink under it. Same entries, same order, same pick/focus behaviour as the old bar;
+    // the right/top bars and the always-with-text mode keep the existing rendering.
+    if (pos == SidebarPrefs.LEFT && !SidebarPrefs.labels) {
+        var hovLabel by remember { mutableStateOf<String?>(null) }
+        Box(modifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+            Column(Modifier.width(DS.SidebarW), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.clip(RoundedCornerShape(999.dp)).background(DockGlass).border(1.dp, DockGlassBorder, RoundedCornerShape(999.dp))
+                        .then(group)
+                        .heightIn(max = 330.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    visible.forEach { id ->
+                        RailItem(id, id == tab, if (id == anchorId) Modifier.focusRequester(activeFocus) else Modifier, { hovLabel = MENU_LABELS.getOrNull(id) }) { onPick(id) }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    RailPhoneItem({ hovLabel = "Handy-Suche" })
+                }
+                Text(
+                    hovLabel ?: MENU_LABELS.getOrNull(tab) ?: "",
+                    color = Color(0xFFFF8FA0), fontSize = spx(12), maxLines = 1,
+                    modifier = Modifier.padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        }
+        return
+    }
+
     val right = pos == SidebarPrefs.RIGHT
     val w by animateDpAsState(if (expanded) DS.SidebarOpenW else DS.SidebarCollapsedW, if (Look.motion == 0) snap() else tween(220), label = "sideW")
     Box(modifier.fillMaxHeight()) {
@@ -316,6 +350,34 @@ private fun PhoneSearchItem(expanded: Boolean, modifier: Modifier, horizontal: B
                 fontWeight = if (f) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
         }
     }
+}
+
+/** T-123: one circle of the left rail — the guides' button (Dock spec): idle DockIdle, active red, focus white. */
+@Composable
+private fun RailItem(id: Int, active: Boolean, modifier: Modifier, onFocused: () -> Unit, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    val bg = when { f -> Color.White; active -> Accent1; else -> DockIdle }
+    val tint = if (f) Color(0xFF0B0F19) else Color.White
+    Box(
+        modifier.size(DockCircle).clip(CircleShape).background(bg)
+            .onFocusChanged { f = it.isFocused; if (it.isFocused) onFocused() }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { MenuIcon(id, tint, iconSize = DockIcon) }
+}
+
+/** T-123: the phone-search circle at the bottom of the left rail (same button, opens the QR card). */
+@Composable
+private fun RailPhoneItem(onFocused: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    val bg = when { f -> Color.White; RemoteHub.active -> Accent1; else -> DockIdle }
+    val tint = if (f) Color(0xFF0B0F19) else Color.White
+    Box(
+        Modifier.size(DockCircle).clip(CircleShape).background(bg)
+            .onFocusChanged { f = it.isFocused; if (it.isFocused) onFocused() }
+            .clickable { RemoteUi.show = true },
+        contentAlignment = Alignment.Center
+    ) { AppIcon(AIcon.Phone, tint, size = DockIcon) }
 }
 
 @Composable
