@@ -254,6 +254,16 @@ fun Guide(
     // recomposes every visible row; while Down is held this happened on every step. Written only, read in the flow below.
     val rowFocus = remember { mutableStateOf<Pair<EpgEntry?, Item>?>(null) }
     val jumpScope = rememberCoroutineScope()
+    // T-124 (Bell-style column navigation): every row registers its blocks (holes filled) and their focus
+    // requesters here, so Up/Down can land on the show of the next row that covers the same moment.
+    // The anchor is the start of the show the vertical run began on — kept across consecutive Up/Down
+    // presses, reset by any horizontal move or cell focus, so the column cannot drift sideways.
+    val rowEntriesReg = remember { HashMap<Int, List<EpgEntry>>() }
+    val rowBlocksReg = remember { HashMap<Int, Map<Long, FocusRequester>>() }
+    val rowCellsReg = remember { HashMap<Int, FocusRequester>() }
+    var navAnchor by remember { mutableStateOf<Long?>(null) }
+    val navFlags = remember { object { var fromVertical = false } }
+    LaunchedEffect(catIdx) { rowEntriesReg.clear(); rowBlocksReg.clear(); rowCellsReg.clear(); navAnchor = null }
     val shiftLatest by androidx.compose.runtime.rememberUpdatedState<(EpgEntry) -> Unit> { e -> shiftFor(e) }
     LaunchedEffect(Unit) {
         androidx.compose.runtime.snapshotFlow { rowFocus.value }.collectLatest { p ->
@@ -452,6 +462,33 @@ fun Guide(
                             }
                         }
                     }
+                    // T-124: one column step — the show of the row above/below covering the anchor moment
+                    // (the wrap at the list ends stays with the LazyColumn handler above, as before)
+                    fun moveVertical(fromEntry: EpgEntry, down: Boolean) {
+                        val anchor = navAnchor ?: fromEntry.start
+                        navAnchor = anchor
+                        val targetRow = focusedIdx + if (down) 1 else -1
+                        if (targetRow !in shown.indices) return
+                        jumpScope.launch {
+                            if (targetRow !in ls.layoutInfo.visibleItemsInfo.map { it.index }) ls.scrollToItem(targetRow)
+                            repeat(30) {
+                                val es = rowEntriesReg[targetRow]
+                                val t = if (es != null) GuideNavLogic.verticalTarget(es, anchor, { it.start }, { it.end }) else null
+                                val req = if (t != null) rowBlocksReg[targetRow]?.get(t.start) else rowCellsReg[targetRow]
+                                if (req != null) {
+                                    // The flag goes up BEFORE the request: the focus callback can fire inside it,
+                                    // and it must see that this focus came from a vertical move (anchor kept)
+                                    navFlags.fromVertical = true
+                                    if (runCatching { req.requestFocus() }.isSuccess) {
+                                        if (t != null) shiftFor(t)
+                                        return@launch
+                                    }
+                                    navFlags.fromVertical = false
+                                }
+                                delay(30)
+                            }
+                        }
+                    }
                     LazyColumn(
                         state = ls,
                         // Held Up/Down: at most ~9 steps per second (as in the Live TV list), and rows wait with loading
@@ -483,17 +520,31 @@ fun Guide(
                                 i == 0 -> wrapStartReq
                                 else -> ownReq
                             }
+                            SideEffect { rowCellsReg[i] = cellReq }
                             GuideRow(
                                 ch, numOf[ch.id] ?: -1, ch.id == curId, { winStart }, viewMin, dpm, nowState, rowH.dp, GuidePrefs.hidePast, cellReq,
-                                onInfo = { e -> infoE = e; infoItem = ch },
+                                onInfo = { e ->
+                                    infoItem = ch
+                                    // T-124: a hole filler shows the channel itself in the detail panel (as a channel
+                                    // without program data); the time anchor survives vertical moves only
+                                    if (e == null || e.filler) {
+                                        infoE = null
+                                        if (navFlags.fromVertical) navFlags.fromVertical = false
+                                    } else {
+                                        infoE = e
+                                        if (navFlags.fromVertical) navFlags.fromVertical = false else navAnchor = e.start
+                                    }
+                                },
                                 onShift = { e -> shiftFor(e) },
-                                onRowFocus = { e -> rowFocus.value = e to ch; jumpScope.launch { holdJump(ls, i) } },
+                                onRowFocus = { e -> navAnchor = null; rowFocus.value = e to ch; jumpScope.launch { holdJump(ls, i) } },
                                 onRowHasFocus = { focusedIdx = i },
                                 onBlock = { inB, r -> inBlock = inB; inCats = false; rowReq = r; if (inB) rowFocus.value = null },
                                 // Left from the channel column: to the categories (before: close)
                                 onClose = { if (!runCatching { catReq.requestFocus() }.isSuccess) onClose() },
                                 onArchive = { e -> onArchive(ch, e) },
-                                onPick = { val p = onPickIn; if (p != null) p(ch, shown) else onPick(ch) }
+                                onPick = { val p = onPickIn; if (p != null) p(ch, shown) else onPick(ch) },
+                                onRegister = { es, reqs -> rowEntriesReg[i] = es; rowBlocksReg[i] = reqs },
+                                onVertical = { e, down -> moveVertical(e, down) }
                             )
                         }
                     }
@@ -854,7 +905,11 @@ private fun GuideRow(
     cellReq: FocusRequester, onInfo: (EpgEntry?) -> Unit, onShift: (EpgEntry) -> Unit, onRowFocus: (EpgEntry?) -> Unit,
     onBlock: (Boolean, FocusRequester) -> Unit, onClose: () -> Unit, onArchive: (EpgEntry) -> Unit, onPick: () -> Unit,
     /** Focus is on this row (channel cell or one of its shows); used for the Up/Down wrap-around (#107) */
-    onRowHasFocus: () -> Unit
+    onRowHasFocus: () -> Unit,
+    /** T-124: this row's blocks (with the EPG holes filled) and their focus requesters, for the column navigation. */
+    onRegister: (List<EpgEntry>, Map<Long, FocusRequester>) -> Unit,
+    /** T-124: Up/Down on a show — the guide moves the focus itself, in the same time column (Bell style). */
+    onVertical: (EpgEntry, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -877,13 +932,17 @@ private fun GuideRow(
             .let { l -> if (hidePast) l.filter { it.end > nowSec || CatchupLogic.canPlay(cu, it.start, it.end, nowSec) } else l }
     }
     val shortTitle = remember(ch.title) { QcLineupLogic.stripPrefix(ch.title).ifBlank { ch.title } }
-    val blockReqs = remember(entries) { HashMap<Long, FocusRequester>() }
     // The time window is read as a lambda: moving it only shifts the row content (placement), the shows are not recomposed.
     // Which shows exist in the row changes only when the window crosses a full hour.
     val origin = remember { winStart() }
     val hour by remember { androidx.compose.runtime.derivedStateOf { Math.floorDiv(winStart(), 3600L) } }
     val from = hour * 3600L - 120 * 60L
     val to = hour * 3600L + 3600L + (viewMin + 120) * 60L
+    // T-124: the row's blocks with the EPG holes filled (full mosaic, Bell style) — navigation and rendering
+    // run on this list; the day jump and the cell's current show keep the real shows only.
+    val rowEntries = remember(entries, from, to, raw) { if (raw == null) entries else GuideGapLogic.fill(entries, from, to) }
+    val blockReqs = remember(rowEntries) { HashMap<Long, FocusRequester>() }
+    SideEffect { onRegister(rowEntries, blockReqs) }
     // hasFocus is true for the row's channel cell and for every show block in it
     Row(Modifier.height(rowH).padding(vertical = 3.dp).onFocusChanged { if (it.hasFocus) onRowHasFocus() }) {
         var f by remember { mutableStateOf(false) }
@@ -916,7 +975,7 @@ private fun GuideRow(
             )
         }
         Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
-            val shown = remember(entries, from, to) { entries.filter { it.end > from && it.start < to } }
+            val shown = remember(rowEntries, from, to) { rowEntries.filter { it.end > from && it.start < to } }
             if (shown.isEmpty()) Text(
                 if (raw == null) "lädt …" else "Kein Programm verfügbar", color = Muted, fontSize = 13.sp,
                 modifier = Modifier.padding(start = 8.dp).align(Alignment.CenterStart)
@@ -934,7 +993,7 @@ private fun GuideRow(
                     val past = phase == 2
                     var bf by remember { mutableStateOf(false) }
                     val reminded = Reminders.isSet(ch.id, e.start)
-                    val inArchive = remember(phase, cu) { past && CatchupLogic.canPlay(cu, e.start, e.end, Snapshot.withoutReadObservation { now.longValue }) }
+                    val inArchive = remember(phase, cu) { past && !e.filler && CatchupLogic.canPlay(cu, e.start, e.end, Snapshot.withoutReadObservation { now.longValue }) }
                     val dw = if (bf) maxOf(w, 200f) else w
                     val req = blockReqs.getOrPut(e.start) { FocusRequester() }
                     val blockShape = RoundedCornerShape(GuideGridLogic.blockRadius(dw, DS.RadiusXs.value).dp)
@@ -945,12 +1004,14 @@ private fun GuideRow(
                                 // All fields opaque (round 14): the selected show becomes wider and lies over its neighbors –
                                 // semi-transparent, the texts of short shows would overlap.
                                 // T-117: the focused field is a white pill (Apple focus, as in the quick guide and the OK dock)
+                                // T-124: a hole filler stays dim, also while it covers "now"
                                 if (bf) Modifier.background(Color.White)
+                                else if (e.filler) Modifier.background(BlockPast)
                                 else if (isNow) Modifier.background(lerp(BlockBase, Accent1, .14f))
                                 else Modifier.background(if (past && !inArchive) BlockPast else BlockBase)
                             )
                             // Progress of the running show along the bottom edge, drawn from "now" in the draw phase
-                            .then(if (isNow) Modifier.drawBehind {
+                            .then(if (isNow && !e.filler) Modifier.drawBehind {
                                 val n = now.longValue
                                 val fr = ((n - e.start).toFloat() / (e.end - e.start).coerceAtLeast(1)).coerceIn(0f, 1f)
                                 val h = 3.dp.toPx()
@@ -959,6 +1020,12 @@ private fun GuideRow(
                             .then(if (dw >= 12f || bf) Modifier.border(if (bf) 2.dp else 1.dp, if (bf) Color.White else if (isNow) lerp(BlockBase, Accent1, .40f) else BlockLine, blockShape) else Modifier)
                             .focusRequester(req)
                             .onPreviewKeyEvent { ev ->
+                                // T-124: Up/Down is the guide's own column move (same time, row above/below) —
+                                // never the spatial focus search, which jumped left-right-left across the rows
+                                if (ev.type == KeyEventType.KeyDown && (ev.key == Key.DirectionUp || ev.key == Key.DirectionDown)) {
+                                    onVertical(e, ev.key == Key.DirectionDown)
+                                    return@onPreviewKeyEvent true
+                                }
                                 // Seek keys: one day back/forward (quickly to older shows in the archive)
                                 if (ev.type == KeyEventType.KeyDown && (ev.key == Key.MediaRewind || ev.key == Key.MediaFastForward)) {
                                     val want = e.start + (if (ev.key == Key.MediaFastForward) 86400L else -86400L)
@@ -974,11 +1041,11 @@ private fun GuideRow(
                                     return@onPreviewKeyEvent true
                                 }
                                 if (ev.type == KeyEventType.KeyDown && (ev.key == Key.DirectionRight || ev.key == Key.DirectionLeft)) {
-                                    val i = entries.indexOfFirst { it.start == e.start }
+                                    val i = rowEntries.indexOfFirst { it.start == e.start }
                                     val ni = i + (if (ev.key == Key.DirectionRight) 1 else -1)
                                     if (ni < 0) { runCatching { cellReq.requestFocus() } }
-                                    else if (ni <= entries.lastIndex) {
-                                        val target = entries[ni]
+                                    else if (ni <= rowEntries.lastIndex) {
+                                        val target = rowEntries[ni]
                                         onShift(target)
                                         scope.launch {
                                             androidx.compose.runtime.withFrameNanos { }
@@ -991,8 +1058,10 @@ private fun GuideRow(
                             }
                             .onFocusChanged { bf = it.isFocused; if (it.isFocused) { onBlock(true, cellReq); onInfo(e); onShift(e) } }
                             // Later show: OK sets/deletes the reminder (round 14: without a selection window);
-                            // in the archive: play the show; otherwise watch the channel
+                            // in the archive: play the show; otherwise watch the channel.
+                            // T-124: a hole filler has no show behind it — OK just watches the channel.
                             .clickable {
+                                if (e.filler) { onPick(); return@clickable }
                                 val n = System.currentTimeMillis() / 1000
                                 if (ReminderLogic.canRemind(e.start, n)) {
                                     val on = Reminders.toggle(ctx, Reminder(ch.id, ch.title, e.title, e.start, e.end))
@@ -1014,8 +1083,9 @@ private fun GuideRow(
                         // Design: title on top, time below
                         if (dw >= 44f) Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             if (dw >= 72f) Text(
-                                e.title, color = if (bf) Color(0xFF10131C) else if (past && !inArchive) Color(0xFF9AA0B2) else Tok.TextHi,
-                                fontSize = 13.sp, fontWeight = if (isNow || bf) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, raw = true
+                                // T-124: a filler shows the translated "no program" label, not a (missing) title
+                                if (e.filler) "Kein Programm verfügbar" else e.title, color = if (bf) Color(0xFF10131C) else if (past && !inArchive) Color(0xFF9AA0B2) else Tok.TextHi,
+                                fontSize = 13.sp, fontWeight = if (isNow || bf) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, raw = !e.filler
                             )
                             Text(
                                 raw = true, text = hhmm(e.start) + " – " + hhmm(e.end), color = if (bf) Color(0xFF5A4A52) else Muted,

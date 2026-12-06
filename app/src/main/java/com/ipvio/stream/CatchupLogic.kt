@@ -4,7 +4,7 @@ import java.util.Calendar
 import java.util.TimeZone
 
 /** A show in the program (times in seconds since 1970, UTC). [icon] = picture of the show from the XMLTV feed, if any. */
-data class EpgEntry(val title: String, val desc: String, val start: Long, val end: Long, val icon: String? = null)
+data class EpgEntry(val title: String, val desc: String, val start: Long, val end: Long, val icon: String? = null, /** T-124: synthesized block filling an EPG hole ("Programme indisponible") — not a real show. */ val filler: Boolean = false)
 
 /**
  * Archive (catchup) of a channel: how the address of a past show is built and how many days back it goes.
