@@ -44,9 +44,9 @@ val TNUM = TextStyle(fontFeatureSettings = "tnum")
  * One circle, one glass, one idle fill, everywhere. Focus = white circle (the buttons themselves),
  * the applied filter / category = Accent1 red.
  */
-val DockCircle = 42.dp
-val DockIcon = 21.dp
-val DockEmoji = 17.sp
+val DockCircle = 21.dp   // T-120: halved on the maintainer's device verdict ("crissement trop gros")
+val DockIcon = 12.dp
+val DockEmoji = 11.sp
 val DockIdle = Color(0x1AFFFFFF)
 val DockGlass = Color(0x9E0B0E17)
 val DockGlassBorder = Color(0x2EFFFFFF)

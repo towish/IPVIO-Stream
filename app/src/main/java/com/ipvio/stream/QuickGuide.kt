@@ -221,8 +221,8 @@ fun QuickGuide(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(
                     Modifier.clip(RoundedCornerShape(999.dp)).background(DockGlass).border(1.dp, DockGlassBorder, RoundedCornerShape(999.dp))
-                        .heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally
+                        .heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     filters.forEachIndexed { i, f -> QuickRailItem(f, i, i == active, pos < 0 && i == active) }
                 }

@@ -388,7 +388,7 @@ fun Guide(
             // T-117 (maintainer's G2 design): the categories are an icon rail in a glass pill, as in the quick guide
             // T-119: same pill, same circles as the other two menus (DockGlass / DockCircle)
             LazyColumn(
-                Modifier.width(66.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(DockGlass).border(1.dp, DockGlassBorder, RoundedCornerShape(28.dp)).liveHoldThrottle()
+                Modifier.width(40.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(DockGlass).border(1.dp, DockGlassBorder, RoundedCornerShape(28.dp)).liveHoldThrottle()
                     // Right = into the grid of the focused category, also when its preview has not started yet
                     .onPreviewKeyEvent { ev ->
                         val h = catHover
@@ -400,8 +400,8 @@ fun Guide(
                         } else false
                     },
                 state = catLs,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 itemsIndexed(cats) { ci, c ->
                     GuideRailCat(c, ci == catIdx, if (ci == catIdx) Modifier.focusRequester(catReq) else Modifier,
@@ -641,7 +641,7 @@ private fun GuideRailCat(c: GuideCat, selected: Boolean, modifier: Modifier, onF
             when {
                 glyph.isNotEmpty() -> Text(raw = true, text = glyph, color = tint, fontSize = DockEmoji)
                 c.icon != null -> AppIcon(c.icon, tint, size = DockIcon)
-                else -> Text(raw = true, text = c.name.filter { it.isLetterOrDigit() }.take(2).uppercase(), color = tint, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                else -> Text(raw = true, text = c.name.filter { it.isLetterOrDigit() }.take(1).uppercase(), color = tint, fontSize = DockEmoji, fontWeight = FontWeight.Bold)
             }
         }
     }

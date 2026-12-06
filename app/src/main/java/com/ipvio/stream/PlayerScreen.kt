@@ -1506,8 +1506,8 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                             .heightIn(max = 560.dp).verticalScroll(rememberScrollState())
                             .clip(RoundedCornerShape(999.dp)).background(DockGlass)
                             .border(1.dp, DockGlassBorder, RoundedCornerShape(999.dp))
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         // T-062 + T-114: rewind, pause and fast-forward first (fixed, ALWAYS shown — see below), then the
@@ -1537,10 +1537,10 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                 player.isCurrentMediaItemSeekable -> { player.seekTo((player.currentPosition - step).coerceAtLeast(0L)); flash = Flash(PIcon.Replay, "−$liveStepS s") }
                                 else -> rewindLive()
                             }
-                        }) { PlayerIcon(PIcon.Replay, it, size = 21.dp) }
+                        }) { PlayerIcon(PIcon.Replay, it, size = 12.dp) }
                         DockButton(
                             label = if (playing) "Pause" else "Abspielen", onLabel = setLabel, onClick = { togglePlay() }
-                        ) { PlayerIcon(if (playing) PIcon.Pause else PIcon.Play, it, size = 21.dp) }
+                        ) { PlayerIcon(if (playing) PIcon.Pause else PIcon.Play, it, size = 12.dp) }
                         DockButton(label = "$liveStepS Sekunden vor", onLabel = setLabel, onClick = {
                             when {
                                 canBuf -> { LiveTimeshift.seekBy(player, step); flash = Flash(PIcon.Forward, "+$liveStepS s") }
@@ -1550,7 +1550,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                 }
                                 else -> flash = Flash(PIcon.Play, "LIVE")
                             }
-                        }) { PlayerIcon(PIcon.Forward, it, size = 21.dp) }
+                        }) { PlayerIcon(PIcon.Forward, it, size = 12.dp) }
                         for (id in shownIds) when (id) {
                             PlayerButtonsLogic.BACKLIVE -> DockButton(firstMod(id), label = "Zurück zu Live", onLabel = setLabel, onClick = {
                                 if (LiveTimeshift.active) LiveTimeshift.goLive(player)
@@ -1561,7 +1561,7 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                 controls = false
                                 flash = Flash(PIcon.Play, "LIVE")
                             }) {
-                                PlayerIcon(PIcon.Play, it, size = 21.dp)
+                                PlayerIcon(PIcon.Play, it, size = 12.dp)
                             }
                             // Recording of the running show (from the buffer, without a second connection)
                             PlayerButtonsLogic.REC -> {
@@ -1582,9 +1582,9 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                 val ch = curItem
                                 val e = Epg.current(epg)
                                 if (ch != null && e != null) playArchive(ch, e) else flash = Flash(null, "Kein Programm bekannt")
-                            }) { AppIcon(AIcon.Catchup, it, size = 26.dp) }
+                            }) { AppIcon(AIcon.Catchup, it, size = 12.dp) }
                             PlayerButtonsLogic.ARCHIVE -> DockButton(Modifier.focusRequester(btn.getValue(Panel.ARCHIVE)).then(firstMod(id)), label = "Archiv: verpasste Sendungen", onLabel = setLabel, onClick = { openPanel(Panel.ARCHIVE) }) {
-                                AppIcon(AIcon.History, it, size = 26.dp)
+                                AppIcon(AIcon.History, it, size = 12.dp)
                             }
                             // With own channel lists: choose where to (favorites or an own list); otherwise toggle favorite directly
                             PlayerButtonsLogic.FAV -> Box {
@@ -1593,36 +1593,36 @@ fun PlayerScreen(req: PlayReq, zapList: List<Item>, liveAll: List<Item>, seriesI
                                     firstMod(id),
                                     label = if (ChannelLists.lists.isNotEmpty()) "Favoriten & Listen" else if (fav) "Aus Favoriten entfernen" else "Zu Favoriten hinzufügen", onLabel = setLabel,
                                     onClick = { if (ChannelLists.lists.isNotEmpty() && curItem != null) favMenu = true else Library.toggleFav(ctx, cur.itemId) }
-                                ) { c -> PlayerIcon(if (fav) PIcon.StarOn else PIcon.StarOff, if (fav && c == Color.White) PT.Gold else c, size = 21.dp) }
+                                ) { c -> PlayerIcon(if (fav) PIcon.StarOn else PIcon.StarOff, if (fav && c == Color.White) PT.Gold else c, size = 12.dp) }
                                 val ci = curItem
                                 if (favMenu && ci != null) ChannelMenu(ci, null, null) { favMenu = false }
                             }
                             PlayerButtonsLogic.TRACKS -> DockButton(Modifier.focusRequester(btn.getValue(Panel.TRACKS)).then(firstMod(id)), label = "Audio & Untertitel", onLabel = setLabel, onClick = { openPanel(Panel.TRACKS) }) {
-                                PlayerIcon(PIcon.AudioSubs, it, size = 21.dp)
+                                PlayerIcon(PIcon.AudioSubs, it, size = 12.dp)
                             }
                             // Live channel with several qualities: pick the stream (4K / Full HD / HD / SD)
                             PlayerButtonsLogic.QUALITY -> DockButton(firstMod(id), label = "Qualität", onLabel = setLabel, onClick = { openPanel(Panel.QUALITY) }) {
-                                AppIcon(AIcon.Sliders, it, size = 26.dp)
+                                AppIcon(AIcon.Sliders, it, size = 12.dp)
                             }
                             PlayerButtonsLogic.SCORE -> DockButton(firstMod(id), label = "Score-Overlay", onLabel = setLabel, onClick = { scoreDlg = true }) {
-                                AppIcon(AIcon.Live, it, size = 26.dp)
+                                AppIcon(AIcon.Live, it, size = 12.dp)
                             }
                             // Not shown by default (they are in the player menu "Settings"), but the user can add them back
                             PlayerButtonsLogic.ASPECT -> DockButton(Modifier.focusRequester(btn.getValue(Panel.ASPECT)).then(firstMod(id)), label = "Bildformat", onLabel = setLabel, onClick = { openPanel(Panel.ASPECT) }) {
-                                PlayerIcon(PIcon.Aspect, it, size = 21.dp)
+                                PlayerIcon(PIcon.Aspect, it, size = 12.dp)
                             }
                             // Second stream (round 22): without a second picture channel selection, otherwise the menu with arrangement, audio and swap
                             PlayerButtonsLogic.SECOND -> DockButton(firstMod(id), label = "Zusatzbild", onLabel = setLabel, onClick = {
                                 if (second == null) { pickSecond = true; controls = false; openChannels() } else openPanel(Panel.MENU)
                             }) {
-                                AppIcon(AIcon.Layers, it, size = 26.dp)
+                                AppIcon(AIcon.Layers, it, size = 12.dp)
                             }
                             PlayerButtonsLogic.EXTERNAL -> DockButton(firstMod(id), label = "Extern öffnen", onLabel = setLabel, onClick = { player.pause(); openExternal(ctx, cur.url, cur.title) }) {
-                                PlayerIcon(PIcon.External, it, size = 21.dp)
+                                PlayerIcon(PIcon.External, it, size = 12.dp)
                             }
                         }
                         DockButton(Modifier.focusRequester(btn.getValue(Panel.MENU)).then(firstMod("menu")), label = "Einstellungen", onLabel = setLabel, onClick = { openPanel(Panel.MENU) }) {
-                            PlayerIcon(PIcon.Settings, it, size = 21.dp)
+                            PlayerIcon(PIcon.Settings, it, size = 12.dp)
                         }
                     }
                 }
